@@ -24,7 +24,7 @@ of packages, and over 800 MB in the output of any build without a runtime identi
 ```csharp
 services.AddNodeEnginePool(o =>
 {
-    o.EngineCount = 2;                 // CPU parallelism: the cores the process may use
+    o.EngineCount = 2;                 // the most engines: the cores the process may use
     o.MaxConcurrencyPerEngine = 4;     // calls an engine runs at once
 });
 
@@ -51,13 +51,14 @@ container, construct the pool from its options, a logger factory and a service p
 
 | | Default | |
 | --- | --- | --- |
-| `EngineCount` | 1 | Engines; adapting, the most. Inside a container, the processor count reports the host's cores. |
+| `Mode` | `Adaptive` | Whether the pool learns how many engines to run, or runs `EngineCount` (`Fixed`). |
+| `EngineCount` | 32 | The most engines; `Fixed`, how many, so set it. Inside a container, the processor count reports the host's cores. |
 | `MaxConcurrencyPerEngine` | 4 | Calls an engine runs at once; adapting, the most. |
 | `AcquireTimeout` | 10 s | How long a call waits for capacity. |
 | `ConfigureEngine` | | Runs once on each engine as it starts. |
 | `LibNodePath` | | The native runtime, where it is not under `runtimes/<rid>/native`. |
 
-**Adaptive mode** (`Mode = NodeEnginePoolMode.Adaptive`) learns the limits within `MinEngineCount`..`EngineCount`
+**Adaptive mode**, the default, learns the limits within `MinEngineCount`..`EngineCount`
 and `MinConcurrencyPerEngine`..`MaxConcurrencyPerEngine`, once a second:
 - an engine's limit falls when work waits more than `TargetEventLoopDelay` (40 ms) for its thread, and rises when
   the limit is what holds work back;

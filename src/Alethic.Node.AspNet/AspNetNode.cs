@@ -16,9 +16,9 @@ namespace Alethic.Node.AspNet;
 /// </summary>
 /// <remarks>
 /// The pool <see cref="HttpRuntime.WebObjectActivator"/> supplies, where the site has set one that supplies a
-/// <see cref="NodeEnginePool"/>; otherwise a default, made the first time it is wanted from the <c>alethic.node</c>
-/// section of <c>web.config</c> (<see cref="NodeSection"/>) and disposed of when the application shuts down. A pool the
-/// activator supplies is the site's to dispose of.
+/// <see cref="NodeEnginePool"/>, as <see cref="ContainerActivator"/> does from a container; otherwise a default, made
+/// the first time it is wanted from the <c>alethic.node.aspnet</c> section of <c>web.config</c> (<see
+/// cref="NodeSection"/>) and disposed of when the application shuts down. A pool the activator supplies is the site's to dispose of.
 ///
 /// Node starts once per process. ASP.NET restarts an application in a new AppDomain of the same process, and the new
 /// one cannot start Node again: its pool fails to start an engine until the process is recycled. Keep ASP.NET from
@@ -34,12 +34,13 @@ public static class AspNetNode
 
     static readonly object sync = new();
 
+    static NodeSection? section;
     static NodeEnginePool? fallback;
 
     /// <summary>
     /// The application's pool: the one <see cref="HttpRuntime.WebObjectActivator"/> supplies, or the default.
     /// </summary>
-    public static NodeEnginePool Pool => HttpRuntime.WebObjectActivator?.GetService(typeof(NodeEnginePool)) as NodeEnginePool ?? Fallback;
+    public static NodeEnginePool Pool => Activator(Section)?.GetService(typeof(NodeEnginePool)) as NodeEnginePool ?? Fallback;
 
     /// <summary>
     /// The default pool, made the first time it is wanted.
@@ -54,21 +55,38 @@ public static class AspNetNode
     }
 
     /// <summary>
-    /// Makes the default pool from the <c>alethic.node</c> section, and has it disposed of when the application shuts
-    /// down.
+    /// The application's <c>alethic.node.aspnet</c> section.
+    /// </summary>
+    static NodeSection Section => section ??= ReadSection();
+
+    /// <summary>
+    /// The site's activator, if it has set one, unless the section says to ignore it.
+    /// </summary>
+    /// <param name="section">The section.</param>
+    internal static IServiceProvider? Activator(NodeSection section) => section.UseWebObjectActivator ? HttpRuntime.WebObjectActivator : null;
+
+    /// <summary>
+    /// Reads the <c>alethic.node.aspnet</c> section; a site without one gets every default.
+    /// </summary>
+    static NodeSection ReadSection()
+    {
+        return (HostingEnvironment.IsHosted
+            ? WebConfigurationManager.GetSection(NodeSection.SectionName, HostingEnvironment.ApplicationVirtualPath)
+            : ConfigurationManager.GetSection(NodeSection.SectionName)) as NodeSection ?? new NodeSection();
+    }
+
+    /// <summary>
+    /// Makes the default pool from the <c>alethic.node.aspnet</c> section, and has it disposed of when the application
+    /// shuts down.
     /// </summary>
     static NodeEnginePool Create()
     {
-        var section = (HostingEnvironment.IsHosted
-            ? WebConfigurationManager.GetSection(NodeSection.SectionName, HostingEnvironment.ApplicationVirtualPath)
-            : ConfigurationManager.GetSection(NodeSection.SectionName)) as NodeSection ?? new NodeSection();
-
         // What the site's activator supplies, where it has one, for what the pool logs and what its engines are
         // configured with.
-        var services = HttpRuntime.WebObjectActivator ?? NoServices.Instance;
+        var services = Activator(Section) ?? NoServices.Instance;
         var loggerFactory = services.GetService(typeof(ILoggerFactory)) as ILoggerFactory ?? NullLoggerFactory.Instance;
 
-        var created = new NodeEnginePool(section.ToOptions(), loggerFactory, services);
+        var created = new NodeEnginePool(Section.ToOptions(), loggerFactory, services);
         if (HostingEnvironment.IsHosted)
             HostingEnvironment.RegisterObject(new Stopper(created));
 

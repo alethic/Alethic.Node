@@ -75,14 +75,14 @@ public sealed class NodeEngineLease : IDisposable, IAsyncDisposable
     /// <param name="module"></param>
     /// <param name="work"></param>
     /// <param name="cancellationToken"></param>
-    public async Task<T> RunAsync<T>(NodeModuleSource module, Func<JSValue, Task<T>> work, CancellationToken cancellationToken = default)
+    public Task<T> RunAsync<T>(NodeModuleSource module, Func<JSValue, Task<T>> work, CancellationToken cancellationToken = default)
     {
         if (module is null)
             throw new ArgumentNullException(nameof(module));
         if (work is null)
             throw new ArgumentNullException(nameof(work));
 
-        return await engine.RunAsync(module, work, cancellationToken);
+        return engine.RunAsync(module, work, cancellationToken);
     }
 
     /// <summary>

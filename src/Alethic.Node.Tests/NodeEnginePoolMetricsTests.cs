@@ -109,6 +109,7 @@ public class NodeEnginePoolMetricsTests
 
         await using var pool = new NodeEnginePool(new NodeEnginePoolOptions()
         {
+            EngineCount = 1,
             MaxConcurrencyPerEngine = 1,
             AcquireTimeout = TimeSpan.FromMilliseconds(200),
         }, NullLoggerFactory.Instance, new NoServices());

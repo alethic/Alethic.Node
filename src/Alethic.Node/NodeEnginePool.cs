@@ -150,8 +150,26 @@ public sealed class NodeEnginePool : IAsyncDisposable
     /// or, the pool being overloaded, <see cref="NodeEnginePoolOptions.OverloadAcquireTimeout"/>.</exception>
     public async Task<NodeEngineLease> AcquireAsync(CancellationToken cancellationToken = default)
     {
-        Waiter? waiter = null;
-        var start = false;
+        if (Enter(false, out var waiter) is { } claimed)
+            return new NodeEngineLease(this, claimed);
+
+        if (waiter is null)
+            return new NodeEngineLease(this, await StartAndClaimAsync(cancellationToken));
+
+        return new NodeEngineLease(this, await WaitAsync(waiter, cancellationToken));
+    }
+
+    /// <summary>
+    /// Claims room on an engine where one has it, and otherwise takes a place in line, or, where the pool has yet to
+    /// reach its size, leaves the caller an engine to start.
+    /// </summary>
+    /// <param name="blocking">Whether the caller blocks while it waits.</param>
+    /// <param name="waiter">The place in line; <see langword="null"/> where there is an engine, or one to start, which
+    /// is then counted in <see cref="starting"/>.</param>
+    /// <returns>The engine, where one had room.</returns>
+    NodeEngine? Enter(bool blocking, out Waiter? waiter)
+    {
+        waiter = null;
 
         lock (sync)
         {
@@ -159,7 +177,7 @@ public sealed class NodeEnginePool : IAsyncDisposable
                 throw new ObjectDisposedException(GetType().Name);
 
             if (TryClaim() is { } claimed)
-                return new NodeEngineLease(this, claimed);
+                return claimed;
 
             // A free engine is always preferable to a new one: creating an engine costs a thread and
             // re-evaluating every module it will need, which is far more than queueing behind a
@@ -167,7 +185,6 @@ public sealed class NodeEnginePool : IAsyncDisposable
             if (engines.Count + starting < targetEngines)
             {
                 starting++;
-                start = true;
             }
             else
             {
@@ -177,16 +194,13 @@ public sealed class NodeEnginePool : IAsyncDisposable
                 if (waiters.Count == 0)
                     lastEmpty = now;
 
-                waiter = new Waiter(now, Overloaded(now) ? options.OverloadAcquireTimeout : options.AcquireTimeout);
+                waiter = new Waiter(now, Overloaded(now) ? options.OverloadAcquireTimeout : options.AcquireTimeout, blocking);
                 waiter.Node = waiters.AddLast(waiter);
                 queuedPeak = Math.Max(queuedPeak, waiters.Count);
             }
         }
 
-        if (start)
-            return new NodeEngineLease(this, await StartAndClaimAsync(cancellationToken));
-
-        return new NodeEngineLease(this, await WaitAsync(waiter!, cancellationToken));
+        return null;
     }
 
     /// <summary>
@@ -199,7 +213,29 @@ public sealed class NodeEnginePool : IAsyncDisposable
     /// </remarks>
     public NodeEngineLease Acquire()
     {
-        return AcquireAsync().GetAwaiter().GetResult();
+        return Acquire(CancellationToken.None);
+    }
+
+    /// <summary>
+    /// Acquires a lease, blocking while the pool grows an engine if it must.
+    /// </summary>
+    /// <remarks>
+    /// Needs no thread but the caller's: whoever returns the room or starts the engine wakes it directly, and it times
+    /// its own wait. So callers that block on every thread the thread pool has are still served. Nor does it wait on
+    /// the caller's synchronization context.
+    /// </remarks>
+    /// <param name="cancellationToken">Abandons the acquisition.</param>
+    /// <exception cref="TimeoutException">No capacity came free within <see cref="NodeEnginePoolOptions.AcquireTimeout"/>,
+    /// or, the pool being overloaded, <see cref="NodeEnginePoolOptions.OverloadAcquireTimeout"/>.</exception>
+    public NodeEngineLease Acquire(CancellationToken cancellationToken)
+    {
+        if (Enter(true, out var waiter) is { } claimed)
+            return new NodeEngineLease(this, claimed);
+
+        if (waiter is null)
+            return new NodeEngineLease(this, StartAndClaimAsync(cancellationToken, blocking: true).GetAwaiter().GetResult());
+
+        return new NodeEngineLease(this, Wait(waiter, cancellationToken));
     }
 
     /// <summary>
@@ -643,7 +679,8 @@ public sealed class NodeEnginePool : IAsyncDisposable
                 waiter.Node = null;
                 metrics.AcquisitionServed(Milliseconds(waiter.Enqueued, now));
 
-                // Its continuation runs elsewhere, so completing it here does not run anything under the lock.
+                // Its continuation runs elsewhere, or is a blocked thread's waking, so completing it here does not run
+                // anything under the lock.
                 waiter.Completion.TrySetResult(engine);
             }
 
@@ -677,13 +714,50 @@ public sealed class NodeEnginePool : IAsyncDisposable
     /// <param name="cancellationToken">Abandons it.</param>
     async Task<NodeEngine> WaitAsync(Waiter waiter, CancellationToken cancellationToken)
     {
-        var overloaded = waiter.Timeout != options.AcquireTimeout;
-
         using var timeout = new CancellationTokenSource(waiter.Timeout);
-        using var registration = timeout.Token.Register(() => Abandon(waiter, overloaded ? Overload() : new TimeoutException($"No capacity in the Node engine pool within {options.AcquireTimeout}."), overloaded ? "overload" : "timeout"));
+        using var registration = timeout.Token.Register(() => TimeOut(waiter));
         using var cancellation = cancellationToken.Register(() => Abandon(waiter, new OperationCanceledException(cancellationToken), "cancelled"));
 
         return await waiter.Completion.Task;
+    }
+
+    /// <summary>
+    /// Waits for room on an engine, as <see cref="WaitAsync"/> does, blocking.
+    /// </summary>
+    /// <param name="waiter">The waiting acquisition, already in line, and made to be blocked for.</param>
+    /// <param name="cancellationToken">Abandons it.</param>
+    NodeEngine Wait(Waiter waiter, CancellationToken cancellationToken)
+    {
+        var task = waiter.Completion.Task;
+
+        try
+        {
+            if (task.Wait((int)waiter.Timeout.TotalMilliseconds, cancellationToken) == false)
+                TimeOut(waiter);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            Abandon(waiter, new OperationCanceledException(cancellationToken), "cancelled");
+        }
+        catch (AggregateException)
+        {
+            // Thrown below, as itself.
+        }
+
+        // Abandoned, or given room before it could be.
+        return task.GetAwaiter().GetResult();
+    }
+
+    /// <summary>
+    /// Takes an acquisition out of line because its time has run out.
+    /// </summary>
+    /// <param name="waiter">The waiting acquisition.</param>
+    void TimeOut(Waiter waiter)
+    {
+        if (waiter.Timeout != options.AcquireTimeout)
+            Abandon(waiter, Overload(), "overload");
+        else
+            Abandon(waiter, new TimeoutException($"No capacity in the Node engine pool within {options.AcquireTimeout}."), "timeout");
     }
 
     /// <summary>
@@ -714,17 +788,27 @@ public sealed class NodeEnginePool : IAsyncDisposable
     /// Starts an engine for an acquisition, adds it to the pool and claims room on it.
     /// </summary>
     /// <param name="cancellationToken">Abandons the start.</param>
-    Task<NodeEngine> StartAndClaimAsync(CancellationToken cancellationToken)
+    /// <param name="blocking">Whether the caller blocks for it.</param>
+    Task<NodeEngine> StartAndClaimAsync(CancellationToken cancellationToken, bool blocking = false)
     {
-        return StartAndAddAsync(cancellationToken, claim: true);
+        return EngineStart.RunAsync(() => StartAndAddCoreAsync(cancellationToken, true), blocking);
     }
 
     /// <summary>
     /// Starts an engine, counted in <see cref="starting"/> by the caller, and adds it to the pool.
     /// </summary>
     /// <param name="cancellationToken">Abandons the start.</param>
+    Task<NodeEngine> StartAndAddAsync(CancellationToken cancellationToken)
+    {
+        return EngineStart.RunAsync(() => StartAndAddCoreAsync(cancellationToken, false), false);
+    }
+
+    /// <summary>
+    /// What <see cref="StartAndAddAsync"/> and <see cref="StartAndClaimAsync"/> do, on the thread made for it.
+    /// </summary>
+    /// <param name="cancellationToken">Abandons the start.</param>
     /// <param name="claim">Whether the starter claims room on it, as it joins, before anyone waiting is given any.</param>
-    async Task<NodeEngine> StartAndAddAsync(CancellationToken cancellationToken, bool claim = false)
+    async Task<NodeEngine> StartAndAddCoreAsync(CancellationToken cancellationToken, bool claim)
     {
         NodeEngine engine;
 
@@ -788,9 +872,11 @@ public sealed class NodeEnginePool : IAsyncDisposable
 
         var platform = NodeRuntimeHost.GetOrCreate(LibNodeLocator.Locate(options.LibNodePath));
 
+        cancellationToken.ThrowIfCancellationRequested();
+
         // Standing a runtime up is synchronous and takes a couple of hundred milliseconds, so it
-        // is kept off whichever thread happened to ask for it.
-        var engine = await Task.Run(() => new NodeEngine(platform, options.BaseDirectory ?? AppContext.BaseDirectory, engineLogger), cancellationToken);
+        // is kept off whichever thread happened to ask for it: see EngineStart.
+        var engine = new NodeEngine(platform, options.BaseDirectory ?? AppContext.BaseDirectory, engineLogger);
         engine.Id = Interlocked.Increment(ref lastEngineId);
         engine.Limit = StartingLimit();
         engine.IdleSince = Stopwatch.GetTimestamp();
@@ -863,6 +949,10 @@ public sealed class NodeEnginePool : IAsyncDisposable
             disposed = true;
             abandoned = [.. waiters];
             waiters.Clear();
+
+            // Out of line, so none that times out meanwhile tries to leave it.
+            foreach (var waiter in abandoned)
+                waiter.Node = null;
         }
 
         foreach (var waiter in abandoned)
@@ -897,10 +987,15 @@ public sealed class NodeEnginePool : IAsyncDisposable
         /// </summary>
         /// <param name="enqueued">When it began waiting, as a <see cref="Stopwatch"/> timestamp.</param>
         /// <param name="timeout">How long it may wait.</param>
-        public Waiter(long enqueued, TimeSpan timeout)
+        /// <param name="blocking">Whether a thread blocks for it.</param>
+        public Waiter(long enqueued, TimeSpan timeout, bool blocking)
         {
             Enqueued = enqueued;
             Timeout = timeout;
+
+            // On .NET Framework, running continuations asynchronously has even a blocked thread woken by way of the
+            // thread pool, which may have no thread to do it.
+            Completion = new(blocking ? TaskCreationOptions.None : TaskCreationOptions.RunContinuationsAsynchronously);
         }
 
         /// <summary>
@@ -917,7 +1012,7 @@ public sealed class NodeEnginePool : IAsyncDisposable
         /// <summary>
         /// Completed with the engine it is given room on, or failed.
         /// </summary>
-        public TaskCompletionSource<NodeEngine> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<NodeEngine> Completion { get; }
 
         /// <summary>
         /// Its place in line; <see langword="null"/> once it has left it. Under the pool's lock.

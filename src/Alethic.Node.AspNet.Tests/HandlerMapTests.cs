@@ -1,5 +1,8 @@
+using System.IO;
+using System.Web;
 using System.Xml.Linq;
 
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace Alethic.Node.AspNet.Tests;
@@ -18,6 +21,56 @@ public class HandlerMapTests
     static HandlerMap Map(string handlers)
     {
         return HandlerMap.Parse(XDocument.Parse($"<configuration><system.webServer><handlers>{handlers}</handlers></system.webServer></configuration>"));
+    }
+
+    /// <summary>
+    /// A handler whose constructor takes a service is made by the site's activator, as ASP.NET makes it.
+    /// </summary>
+    [TestMethod]
+    public void A_handler_is_made_by_the_activator()
+    {
+        using var services = new ServiceCollection().AddSingleton("served").BuildServiceProvider();
+        var map = Map($"""<add name="a" path="*.feed" verb="*" type="{typeof(TakesText).AssemblyQualifiedName}" />""");
+        var context = new HttpContext(new HttpRequest("", "http://site.test/", ""), new HttpResponse(TextWriter.Null));
+        var previous = HttpRuntime.WebObjectActivator;
+
+        try
+        {
+            HttpRuntime.WebObjectActivator = new ContainerActivator(() => services);
+            Assert.AreEqual("served", ((TakesText)map.Find(context, "x.feed")!).Text);
+        }
+        finally
+        {
+            HttpRuntime.WebObjectActivator = previous;
+        }
+    }
+
+    /// <summary>
+    /// A handler that takes a service.
+    /// </summary>
+    /// <param name="text">The service.</param>
+    public sealed class TakesText(string text) : IHttpHandler
+    {
+
+        /// <summary>
+        /// The service.
+        /// </summary>
+        public string Text => text;
+
+        /// <summary>
+        /// Whether one instance can serve several requests.
+        /// </summary>
+        public bool IsReusable => false;
+
+        /// <summary>
+        /// Answers nothing.
+        /// </summary>
+        /// <param name="context">The request.</param>
+        public void ProcessRequest(HttpContext context)
+        {
+
+        }
+
     }
 
     /// <summary>

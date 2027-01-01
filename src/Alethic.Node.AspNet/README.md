@@ -16,17 +16,31 @@ IIS Express in its 64-bit edition.
 
 ## The pool
 
-`AspNetNode.Pool` works with no setup: one engine. To change it, the `alethic.node` section in `web.config`:
+`AspNetNode.Pool` works with no setup: it starts with one engine and adds others while they raise throughput, up to
+32. Each engine loads its own copy of a module, state included. To change it, the `alethic.node.aspnet` section in
+`web.config`:
 
 ```xml
 <configSections>
-  <section name="alethic.node" type="Alethic.Node.AspNet.NodeSection, Alethic.Node.AspNet" />
+  <section name="alethic.node.aspnet" type="Alethic.Node.AspNet.NodeSection, Alethic.Node.AspNet" />
 </configSections>
 
-<alethic.node engineCount="2" maxConcurrencyPerEngine="4" acquireTimeout="00:00:10" />
+<alethic.node.aspnet engineCount="2" />
 ```
 
-A site with a container supplies its own pool, with every option, through `HttpRuntime.WebObjectActivator`.
+`engineCount` is the most engines; with `mode="Fixed"`, it is how many there are. `minEngineCount`,
+`maxConcurrencyPerEngine`, `acquireTimeout`, `libNodePath` and `baseDirectory` can be set there too.
+
+A site with a container registers the pool in it, as a single instance with every option, and gives the container to
+ASP.NET as the application starts:
+
+```csharp
+HttpRuntime.WebObjectActivator = new ContainerActivator(() => services);
+```
+
+That is for the whole site: handlers and modules can then take what is registered in their constructors, and so can
+pages and controls where `<httpRuntime targetFramework="4.7.2" />` or later is set. Those with a constructor that
+takes nothing are made as before. A site whose activator should not be asked sets `useWebObjectActivator="false"`.
 
 ## Work for a request
 

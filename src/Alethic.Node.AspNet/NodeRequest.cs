@@ -201,7 +201,7 @@ public sealed class NodeRequest
             throw new ArgumentNullException(nameof(work));
 
         using var lease = await pool.AcquireAsync(cancellationToken);
-        var (queue, running) = Start(lease, module, work);
+        var (queue, running) = Start(lease, module, work, false);
 
         try
         {
@@ -238,10 +238,11 @@ public sealed class NodeRequest
     /// </summary>
     /// <remarks>
     /// For a request that is not asynchronous, such as a page without <c>Async="true"</c>, whose thread holds its
-    /// synchronization context until it is done: nothing here waits on that context. Each invocation the work hands
-    /// back is done to its end, one at a time, and must finish before it returns; one that answers asynchronously
-    /// throws, since waiting for it could wait on the context this thread holds, and belongs to <see
-    /// cref="RunAsync{T}(NodeEnginePool, NodeModuleSource, Func{JSValue, Task{T}}, CancellationToken)"/>.
+    /// synchronization context until it is done: nothing here waits on that context. Nor does it wait for another thread
+    /// of the thread pool, which requests blocked here may hold all of: the engine's thread wakes this one. Each
+    /// invocation the work hands back is done to its end, one at a time, and must finish before it returns; one that
+    /// answers asynchronously throws, since waiting for it could wait on the context this thread holds, and belongs to
+    /// <see cref="RunAsync{T}(NodeEnginePool, NodeModuleSource, Func{JSValue, Task{T}}, CancellationToken)"/>.
     /// </remarks>
     /// <typeparam name="T">What the work produces.</typeparam>
     /// <param name="pool">The pool.</param>
@@ -258,10 +259,8 @@ public sealed class NodeRequest
         if (work is null)
             throw new ArgumentNullException(nameof(work));
 
-        // Off this thread's context: the pool awaits as it grows, and its continuations must not queue behind a thread
-        // that is blocked waiting for them.
-        using var lease = Task.Run(() => pool.AcquireAsync(cancellationToken)).GetAwaiter().GetResult();
-        var (queue, running) = Start(lease, module, work);
+        using var lease = pool.Acquire(cancellationToken);
+        var (queue, running) = Start(lease, module, work, true);
 
         try
         {
@@ -280,7 +279,7 @@ public sealed class NodeRequest
                 if (queue.Reader.Completion.IsCompleted)
                     break;
 
-                // Waited for without this thread's context, which it holds.
+                // Waited for without this thread's context, which it holds, and woken by the thread that writes.
                 queue.Reader.WaitToReadAsync().AsTask().Wait(cancellationToken);
             }
 
@@ -381,9 +380,12 @@ public sealed class NodeRequest
     /// <param name="lease">The lease the work runs on.</param>
     /// <param name="module">The module.</param>
     /// <param name="work">The work.</param>
-    (Channel<Invocation> Queue, Task<T> Running) Start<T>(NodeEngineLease lease, NodeModuleSource module, Func<JSValue, Task<T>> work)
+    /// <param name="blocking">Whether the request's thread blocks for what is handed back: the engine's thread then wakes
+    /// it directly, which runs nothing else there. What an asynchronous request awaits goes on from the thread
+    /// pool.</param>
+    (Channel<Invocation> Queue, Task<T> Running) Start<T>(NodeEngineLease lease, NodeModuleSource module, Func<JSValue, Task<T>> work, bool blocking)
     {
-        var started = Channel.CreateUnbounded<Invocation>(new UnboundedChannelOptions() { SingleReader = true });
+        var started = Channel.CreateUnbounded<Invocation>(new UnboundedChannelOptions() { SingleReader = true, AllowSynchronousContinuations = blocking });
 
         lock (sync)
         {
@@ -395,9 +397,32 @@ public sealed class NodeRequest
             active[id] = this;
         }
 
-        var running = Task.Run(() => lease.RunAsync(module, work));
-        _ = running.ContinueWith(_ => started.Writer.TryComplete(), TaskScheduler.Default);
+        var running = RunOffContext(lease, module, work);
+        _ = running.ContinueWith(_ => started.Writer.TryComplete(), CancellationToken.None, blocking ? TaskContinuationOptions.ExecuteSynchronously : TaskContinuationOptions.None, TaskScheduler.Default);
         return (started, running);
+    }
+
+    /// <summary>
+    /// Starts the work with no synchronization context, so that resolving the module, where that takes awaiting, does
+    /// not wait on the request's.
+    /// </summary>
+    /// <typeparam name="T">What the work produces.</typeparam>
+    /// <param name="lease">The lease the work runs on.</param>
+    /// <param name="module">The module.</param>
+    /// <param name="work">The work.</param>
+    static Task<T> RunOffContext<T>(NodeEngineLease lease, NodeModuleSource module, Func<JSValue, Task<T>> work)
+    {
+        var context = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(null);
+
+        try
+        {
+            return lease.RunAsync(module, work);
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(context);
+        }
     }
 
     /// <summary>

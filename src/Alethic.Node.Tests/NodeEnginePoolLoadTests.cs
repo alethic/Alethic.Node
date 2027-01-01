@@ -71,6 +71,7 @@ public class NodeEnginePoolLoadTests
         await using var pool = new NodeEnginePool(new NodeEnginePoolOptions()
         {
             Mode = NodeEnginePoolMode.Adaptive,
+            EngineCount = 1,
             MaxConcurrencyPerEngine = 32,
             ReadMemoryLoad = () => 0.5,
         }, NullLoggerFactory.Instance, new NoServices());
