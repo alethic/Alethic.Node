@@ -76,7 +76,8 @@ its decisions at `Debug`.
 
 ## Constraints
 
-- Node starts once per process. An ASP.NET application restarted in the same process cannot start it again.
+- Node starts once per process. On .NET Framework its AppDomains share it; dispose of a pool before its AppDomain
+  unloads.
 - A module is a file: its own `import()` and `require` resolve from it, by Node's rules.
 - The process is 64-bit: LibNode has no x86 build. A 32-bit process is refused unless `LibNodePath` names a library.
 - Module state is shared by every call on an engine, and a rebuilt module is not picked up until restart.

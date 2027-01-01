@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.IO.Pipelines;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
@@ -272,15 +273,16 @@ public class FetchRequestHandlerTests
 
                     // Erred from a later pull, not alongside the enqueue: error() discards whatever is
                     // queued, so a chunk has to have been handed over before the failure to be lost by
-                    // it.
+                    // it. The request's body ends when the test is ready for the failure.
                     const body = new ReadableStream({
-                        pull(controller) {
+                        async pull(controller) {
                             if (!sent) {
                                 sent = true;
                                 controller.enqueue(new TextEncoder().encode('partial'));
                                 return;
                             }
 
+                            await request.text();
                             controller.error(new Error('failed after the head'));
                         },
                     });
@@ -302,12 +304,19 @@ public class FetchRequestHandlerTests
                 ResponseBody = mode,
             });
 
+        var ready = new Pipe();
         var context = new DefaultHttpContext();
-        context.Request.Method = "GET";
+        context.Request.Method = "POST";
         context.Request.Path = "/";
+        context.Request.Headers.TransferEncoding = "chunked";
+        context.Request.Body = ready.Reader.AsStream();
 
-        var written = new MemoryStream();
+        // Streamed, the failure waits for the chunk to be written: one that reached the handler before it had read the
+        // chunk would take the chunk with it. Buffered, nothing is written until the render is done.
+        var written = new NotifyingStream(() => ready.Writer.Complete());
         context.Response.Body = written;
+        if (mode == BodyMode.Buffered)
+            ready.Writer.Complete();
 
         await Assert.ThrowsAsync<Exception>(() => handler.HandleAsync(context));
 
@@ -466,6 +475,22 @@ public class FetchRequestHandlerTests
         // A broken module must fail preparation — and with it the deployment — rather than stand up
         // an engine that quietly serves nothing.
         await Assert.ThrowsAsync<Exception>(() => handler.PrepareAsync());
+    }
+
+    /// <summary>
+    /// A stream in memory that says when it has been written to.
+    /// </summary>
+    /// <param name="wrote">Called after each write.</param>
+    sealed class NotifyingStream(Action wrote) : MemoryStream
+    {
+
+        /// <inheritdoc />
+        public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await base.WriteAsync(buffer, cancellationToken);
+            wrote();
+        }
+
     }
 
 }

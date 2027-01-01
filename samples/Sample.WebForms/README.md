@@ -7,7 +7,7 @@ can drive them, and the shared client's application served from routes beside th
 dotnet run --project samples/Sample.WebForms/Server
 ```
 
-Serves with IIS Express at `http://localhost:8090/`. Restart it after a rebuild: Node cannot start twice in a process.
+Serves with IIS Express at `http://localhost:8090/`.
 
 | Page | |
 | --- | --- |

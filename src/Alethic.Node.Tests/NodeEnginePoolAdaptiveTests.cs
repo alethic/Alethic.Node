@@ -188,16 +188,32 @@ public class NodeEnginePoolAdaptiveTests
         await pool.RunAsync(Work, exports => Task.FromResult((bool)exports.CallMethod("busy", 1)));
         await pool.AdaptAsync();
 
-        var busy = pool.RunAsync(Work, exports => Task.FromResult((bool)exports.CallMethod("busy", 300)));
-        await Task.Delay(50);
-        var behind = pool.RunAsync(Work, exports => Task.FromResult((bool)exports.CallMethod("busy", 1)));
+        // The busy work holds the engine's thread until the other has been posted behind it and has waited, however long
+        // either takes on the machine at hand.
+        using var running = new ManualResetEventSlim();
+        using var finish = new ManualResetEventSlim();
+        var clock = Stopwatch.StartNew();
+
+        var busy = pool.RunAsync(() =>
+        {
+            running.Set();
+            finish.Wait();
+            return Task.FromResult(true);
+        });
+        running.Wait();
+
+        var behind = pool.RunAsync(() => Task.FromResult(true));
+        var posted = Stopwatch.StartNew();
+        await Task.Delay(100);
+        var waited = posted.Elapsed.TotalMilliseconds;
+        finish.Set();
+
         await Task.WhenAll(busy, behind);
+        var longest = clock.Elapsed.TotalMilliseconds;
 
         await pool.AdaptAsync();
-        // Posted some time into the busy work, however long the posting took on the machine at hand, and waited the
-        // rest of it: well over any wait an idle engine would show, and no more than the busy work.
         var delay = pool.GetStatistics().Engines.Single().LoopDelay;
-        Assert.IsTrue(delay is >= 50 and <= 400, $"The lease behind the busy one waited {delay} ms.");
+        Assert.IsTrue(delay >= waited && delay <= longest, $"The lease behind the busy one waited {delay} ms, not {waited} to {longest}.");
 
         await Task.Delay(100);
         await pool.AdaptAsync();
