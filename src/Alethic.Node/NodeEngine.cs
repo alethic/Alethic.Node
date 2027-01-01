@@ -442,21 +442,48 @@ sealed class NodeEngine : IAsyncDisposable
     /// the import settles; Node's module loader keeps it, one instance per runtime, as
     /// <c>require.cache</c> keeps the rest. The engine remembers which modules those are, so that
     /// each is refused once.
+    ///
+    /// Where the module's path is known at once, as a file's is, the task is the engine's own, which its thread
+    /// completes: a thread blocked for it needs no other to wake it.
     /// </remarks>
     /// <typeparam name="T"></typeparam>
     /// <param name="source"></param>
     /// <param name="work"></param>
     /// <param name="cancellationToken"></param>
-    public async Task<T> RunAsync<T>(NodeModuleSource source, Func<JSValue, Task<T>> work, CancellationToken cancellationToken)
+    public Task<T> RunAsync<T>(NodeModuleSource source, Func<JSValue, Task<T>> work, CancellationToken cancellationToken)
     {
         if (source is null)
             throw new ArgumentNullException(nameof(source));
         if (work is null)
             throw new ArgumentNullException(nameof(work));
-        if (disposed)
-            throw new ObjectDisposedException(GetType().Name);
 
-        var path = await ResolveAsync(source, cancellationToken);
+        try
+        {
+            if (disposed)
+                throw new ObjectDisposedException(GetType().Name);
+
+            var resolving = ResolveAsync(source, cancellationToken);
+            if (resolving.Status != TaskStatus.RanToCompletion)
+                return ResolveAndRunAsync(resolving, work);
+
+            var path = resolving.Result;
+            return RunAsync(() => LoadAsync(path, work));
+        }
+        catch (Exception e)
+        {
+            return Task.FromException<T>(e);
+        }
+    }
+
+    /// <summary>
+    /// Runs work against a module's exports once the module's path is known.
+    /// </summary>
+    /// <typeparam name="T">What the work produces.</typeparam>
+    /// <param name="resolving">The module's path.</param>
+    /// <param name="work">The work.</param>
+    async Task<T> ResolveAndRunAsync<T>(Task<string> resolving, Func<JSValue, Task<T>> work)
+    {
+        var path = await resolving;
         return await RunAsync(() => LoadAsync(path, work));
     }
 
@@ -489,15 +516,9 @@ sealed class NodeEngine : IAsyncDisposable
     /// </summary>
     /// <param name="source"></param>
     /// <param name="cancellationToken"></param>
-    public async Task ImportAsync(NodeModuleSource source, CancellationToken cancellationToken)
+    public Task ImportAsync(NodeModuleSource source, CancellationToken cancellationToken)
     {
-        if (source is null)
-            throw new ArgumentNullException(nameof(source));
-        if (disposed)
-            throw new ObjectDisposedException(GetType().Name);
-
-        var path = await ResolveAsync(source, cancellationToken);
-        await RunAsync(() => LoadAsync(path, exports => Task.FromResult(exports.IsObject())));
+        return RunAsync(source, exports => Task.FromResult(exports.IsObject()), cancellationToken);
     }
 
     /// <summary>
