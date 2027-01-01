@@ -62,7 +62,7 @@ public class NodeEnginePoolOptionsTests
     public async System.Threading.Tasks.Task A_fixed_pool_ignores_the_engine_bounds()
     {
         await using var pool = new NodeEnginePool(
-            new NodeEnginePoolOptions() { MinEngineCount = 3, EngineCount = 2 },
+            new NodeEnginePoolOptions() { Mode = NodeEnginePoolMode.Fixed, MinEngineCount = 3, EngineCount = 2 },
             NullLoggerFactory.Instance, new NoServices());
     }
 

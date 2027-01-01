@@ -23,6 +23,7 @@ public class NodeEnginePoolOverloadTests
     {
         return new NodeEnginePool(new NodeEnginePoolOptions()
         {
+            EngineCount = 1,
             MaxConcurrencyPerEngine = 1,
             AcquireTimeout = TimeSpan.FromSeconds(30),
             OverloadInterval = interval,
@@ -86,6 +87,7 @@ public class NodeEnginePoolOverloadTests
     {
         await using var pool = new NodeEnginePool(new NodeEnginePoolOptions()
         {
+            EngineCount = 1,
             MaxConcurrencyPerEngine = 1,
             AcquireTimeout = TimeSpan.FromSeconds(30),
         }, NullLoggerFactory.Instance, new NoServices());

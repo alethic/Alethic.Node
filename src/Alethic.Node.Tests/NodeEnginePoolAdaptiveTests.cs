@@ -41,6 +41,7 @@ public class NodeEnginePoolAdaptiveTests
         return new NodeEnginePool(new NodeEnginePoolOptions()
         {
             Mode = NodeEnginePoolMode.Adaptive,
+            EngineCount = 1,
             MaxConcurrencyPerEngine = max,
             TargetEventLoopDelay = TimeSpan.FromMilliseconds(target),
             AdaptInterval = Timeout.InfiniteTimeSpan,
@@ -209,7 +210,7 @@ public class NodeEnginePoolAdaptiveTests
     [TestMethod]
     public async Task A_fixed_pool_keeps_its_limit()
     {
-        await using var pool = new NodeEnginePool(new NodeEnginePoolOptions() { MaxConcurrencyPerEngine = 3, TargetEventLoopDelay = TimeSpan.FromMilliseconds(1) }, NullLoggerFactory.Instance, new NoServices());
+        await using var pool = new NodeEnginePool(new NodeEnginePoolOptions() { Mode = NodeEnginePoolMode.Fixed, EngineCount = 1, MaxConcurrencyPerEngine = 3, TargetEventLoopDelay = TimeSpan.FromMilliseconds(1) }, NullLoggerFactory.Instance, new NoServices());
 
         await pool.RunAsync(Work, exports => Task.FromResult((bool)exports.CallMethod("busy", 1)));
         var busy = pool.RunAsync(Work, exports => Task.FromResult((bool)exports.CallMethod("busy", 100)));

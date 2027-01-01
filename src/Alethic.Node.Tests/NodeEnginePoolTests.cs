@@ -37,6 +37,7 @@ public class NodeEnginePoolTests
 
         var services = BuildServices(o =>
         {
+            o.Mode = NodeEnginePoolMode.Fixed;
             o.EngineCount = 2;
             o.ConfigureEngine = (services, lease) =>
             {
@@ -156,7 +157,7 @@ public class NodeEnginePoolTests
     [TestMethod]
     public async Task Concurrent_leases_overlap_on_one_engine()
     {
-        await using var services = BuildServices(o => o.MaxConcurrencyPerEngine = 8);
+        await using var services = BuildServices(o => (o.Mode, o.EngineCount, o.MaxConcurrencyPerEngine) = (NodeEnginePoolMode.Fixed, 1, 8));
         var pool = services.GetRequiredService<NodeEnginePool>();
         var module = TestModules.FromText("slow.cjs", """
             let inFlight = 0, peak = 0;
@@ -190,6 +191,7 @@ public class NodeEnginePoolTests
     {
         await using var services = BuildServices(o =>
         {
+            o.EngineCount = 1;
             o.MaxConcurrencyPerEngine = 1;
             o.AcquireTimeout = TimeSpan.FromMilliseconds(200);
         });
@@ -244,7 +246,7 @@ public class NodeEnginePoolTests
     [TestMethod]
     public async Task Prepare_stands_engines_up_and_warms_them()
     {
-        await using var services = BuildServices(o => o.EngineCount = 2);
+        await using var services = BuildServices(o => (o.Mode, o.EngineCount) = (NodeEnginePoolMode.Fixed, 2));
         var pool = services.GetRequiredService<NodeEnginePool>();
         var module = TestModules.FromText("warm.cjs", "module.exports.ok = () => true;");
 
@@ -264,7 +266,7 @@ public class NodeEnginePoolTests
     [TestMethod]
     public async Task Waiting_acquisitions_are_served_in_turn()
     {
-        await using var services = BuildServices(o => o.MaxConcurrencyPerEngine = 1);
+        await using var services = BuildServices(o => (o.EngineCount, o.MaxConcurrencyPerEngine) = (1, 1));
         var pool = services.GetRequiredService<NodeEnginePool>();
 
         var held = await pool.AcquireAsync();
@@ -289,7 +291,7 @@ public class NodeEnginePoolTests
     [TestMethod]
     public async Task A_cancelled_acquisition_leaves_the_line()
     {
-        await using var services = BuildServices(o => o.MaxConcurrencyPerEngine = 1);
+        await using var services = BuildServices(o => (o.EngineCount, o.MaxConcurrencyPerEngine) = (1, 1));
         var pool = services.GetRequiredService<NodeEnginePool>();
 
         await using var held = await pool.AcquireAsync();
@@ -314,7 +316,7 @@ public class NodeEnginePoolTests
     [TestMethod]
     public async Task Disposing_the_pool_fails_what_waits_and_refuses_what_follows()
     {
-        var services = BuildServices(o => o.MaxConcurrencyPerEngine = 1);
+        var services = BuildServices(o => (o.EngineCount, o.MaxConcurrencyPerEngine) = (1, 1));
         var pool = services.GetRequiredService<NodeEnginePool>();
 
         var held = await pool.AcquireAsync();
@@ -369,6 +371,7 @@ public class NodeEnginePoolTests
     {
         await using var services = BuildServices(o =>
         {
+            o.EngineCount = 1;
             o.MaxConcurrencyPerEngine = 1;
             o.AcquireTimeout = TimeSpan.FromMilliseconds(200);
             o.ConfigureEngine = (_, lease) => lease.RunAsync(() => Task.FromResult(true));

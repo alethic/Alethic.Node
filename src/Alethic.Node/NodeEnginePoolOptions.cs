@@ -9,7 +9,7 @@ namespace Alethic.Node;
 public class NodeEnginePoolOptions
 {
 
-    int engineCount = 1;
+    int engineCount = 32;
     int minEngineCount = 1;
     TimeSpan engineIdleTimeout = TimeSpan.FromSeconds(30);
     int minConcurrencyPerEngine = 1;
@@ -19,17 +19,18 @@ public class NodeEnginePoolOptions
     TimeSpan adaptInterval = TimeSpan.FromSeconds(1);
 
     /// <summary>
-    /// How the pool sets its limits. <see cref="NodeEnginePoolMode.Fixed"/> unless set.
+    /// How the pool sets its limits. <see cref="NodeEnginePoolMode.Adaptive"/> unless set.
     /// </summary>
-    public NodeEnginePoolMode Mode { get; set; } = NodeEnginePoolMode.Fixed;
+    public NodeEnginePoolMode Mode { get; set; } = NodeEnginePoolMode.Adaptive;
 
     /// <summary>
-    /// Number of engines to run. Defaults to one. In <see cref="NodeEnginePoolMode.Adaptive"/> mode, the most the pool
-    /// may run.
+    /// The most engines the pool may run. Defaults to 32, which an adaptive pool
+    /// reaches only where each engine on the way raises its throughput. In <see cref="NodeEnginePoolMode.Fixed"/> mode,
+    /// the number it runs, so set it there.
     /// </summary>
     /// <remarks>
-    /// This must track the CPU the process is actually entitled to, and deliberately has no derived
-    /// default: the processor count reports the host's cores rather than a container's quota, so
+    /// This must track the CPU the process is actually entitled to, and its default is deliberately not
+    /// derived: the processor count reports the host's cores rather than a container's quota, so
     /// deriving one misleads badly under orchestration. Spare CPU with too few engines goes unused,
     /// and engines beyond the available CPU only contend with each other.
     ///

@@ -16,16 +16,19 @@ IIS Express in its 64-bit edition.
 
 ## The pool
 
-`AspNetNode.Pool` works with no setup: one engine. To change it, the `alethic.node` section in `web.config`:
+`AspNetNode.Pool` works with no setup: it starts with one engine and adds others while they raise throughput, up to
+32. Each engine loads its own copy of a module, state included. To change it, the `alethic.node.aspnet` section in
+`web.config`:
 
 ```xml
 <configSections>
-  <section name="alethic.node" type="Alethic.Node.AspNet.NodeSection, Alethic.Node.AspNet" />
+  <section name="alethic.node.aspnet" type="Alethic.Node.AspNet.NodeSection, Alethic.Node.AspNet" />
 </configSections>
 
-<alethic.node mode="Adaptive" minEngineCount="1" engineCount="4" />
+<alethic.node.aspnet engineCount="2" />
 ```
 
+`engineCount` is the most engines; with `mode="Fixed"`, it is how many there are. `minEngineCount`,
 `maxConcurrencyPerEngine`, `acquireTimeout`, `libNodePath` and `baseDirectory` can be set there too.
 
 A site with a container registers the pool in it, as a single instance with every option, and gives the container to

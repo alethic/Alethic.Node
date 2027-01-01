@@ -11,7 +11,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace Alethic.Node.AspNet.Tests;
 
 /// <summary>
-/// The <c>alethic.node</c> section, and the default pool made from it where no activator supplies one.
+/// The <c>alethic.node.aspnet</c> section, and the default pool made from it where no activator supplies one.
 /// </summary>
 [TestClass]
 public class NodeSectionTests
@@ -25,9 +25,9 @@ public class NodeSectionTests
     {
         var options = new NodeSection().ToOptions();
 
-        Assert.AreEqual(NodeEnginePoolMode.Fixed, options.Mode);
+        Assert.AreEqual(NodeEnginePoolMode.Adaptive, options.Mode);
         Assert.AreEqual(1, options.MinEngineCount);
-        Assert.AreEqual(1, options.EngineCount);
+        Assert.AreEqual(32, options.EngineCount);
         Assert.AreEqual(4, options.MaxConcurrencyPerEngine);
         Assert.AreEqual(TimeSpan.FromSeconds(10), options.AcquireTimeout);
         Assert.IsNull(options.LibNodePath);
@@ -49,10 +49,10 @@ public class NodeSectionTests
     }
 
     /// <summary>
-    /// A section can make the pool an adaptive one, and say to ignore the site's activator.
+    /// A section can fix the pool's size, and say to ignore the site's activator.
     /// </summary>
     [TestMethod]
-    public void The_section_sets_an_adaptive_pool()
+    public void The_section_sets_a_fixed_pool()
     {
         var file = Path.GetTempFileName();
         try
@@ -60,9 +60,9 @@ public class NodeSectionTests
             File.WriteAllText(file, """
                 <configuration>
                   <configSections>
-                    <section name="alethic.node" type="Alethic.Node.AspNet.NodeSection, Alethic.Node.AspNet" />
+                    <section name="alethic.node.aspnet" type="Alethic.Node.AspNet.NodeSection, Alethic.Node.AspNet" />
                   </configSections>
-                  <alethic.node useWebObjectActivator="false" mode="Adaptive" minEngineCount="2" engineCount="5" />
+                  <alethic.node.aspnet useWebObjectActivator="false" mode="Fixed" minEngineCount="2" engineCount="5" />
                 </configuration>
                 """);
 
@@ -71,7 +71,7 @@ public class NodeSectionTests
             var options = section.ToOptions();
 
             Assert.IsFalse(section.UseWebObjectActivator);
-            Assert.AreEqual(NodeEnginePoolMode.Adaptive, options.Mode);
+            Assert.AreEqual(NodeEnginePoolMode.Fixed, options.Mode);
             Assert.AreEqual(2, options.MinEngineCount);
             Assert.AreEqual(5, options.EngineCount);
         }

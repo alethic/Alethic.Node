@@ -17,8 +17,8 @@ namespace Alethic.Node.AspNet;
 /// <remarks>
 /// The pool <see cref="HttpRuntime.WebObjectActivator"/> supplies, where the site has set one that supplies a
 /// <see cref="NodeEnginePool"/>, as <see cref="ContainerActivator"/> does from a container; otherwise a default, made
-/// the first time it is wanted from the <c>alethic.node</c> section of <c>web.config</c> (<see cref="NodeSection"/>) and
-/// disposed of when the application shuts down. A pool the activator supplies is the site's to dispose of.
+/// the first time it is wanted from the <c>alethic.node.aspnet</c> section of <c>web.config</c> (<see
+/// cref="NodeSection"/>) and disposed of when the application shuts down. A pool the activator supplies is the site's to dispose of.
 ///
 /// Node starts once per process. ASP.NET restarts an application in a new AppDomain of the same process, and the new
 /// one cannot start Node again: its pool fails to start an engine until the process is recycled. Keep ASP.NET from
@@ -55,7 +55,7 @@ public static class AspNetNode
     }
 
     /// <summary>
-    /// The application's <c>alethic.node</c> section.
+    /// The application's <c>alethic.node.aspnet</c> section.
     /// </summary>
     static NodeSection Section => section ??= ReadSection();
 
@@ -66,7 +66,7 @@ public static class AspNetNode
     internal static IServiceProvider? Activator(NodeSection section) => section.UseWebObjectActivator ? HttpRuntime.WebObjectActivator : null;
 
     /// <summary>
-    /// Reads the <c>alethic.node</c> section; a site without one gets every default.
+    /// Reads the <c>alethic.node.aspnet</c> section; a site without one gets every default.
     /// </summary>
     static NodeSection ReadSection()
     {
@@ -76,8 +76,8 @@ public static class AspNetNode
     }
 
     /// <summary>
-    /// Makes the default pool from the <c>alethic.node</c> section, and has it disposed of when the application shuts
-    /// down.
+    /// Makes the default pool from the <c>alethic.node.aspnet</c> section, and has it disposed of when the application
+    /// shuts down.
     /// </summary>
     static NodeEnginePool Create()
     {

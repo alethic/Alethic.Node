@@ -5,16 +5,16 @@ using System.Web.Hosting;
 namespace Alethic.Node.AspNet;
 
 /// <summary>
-/// The <c>alethic.node</c> section of <c>web.config</c>: the application's default pool of Node engines, made where
+/// The <c>alethic.node.aspnet</c> section of <c>web.config</c>: the application's default pool of Node engines, made where
 /// <see cref="System.Web.HttpRuntime.WebObjectActivator"/> supplies none.
 /// </summary>
 /// <remarks>
 /// <code language="xml"><![CDATA[
 /// <configSections>
-///   <section name="alethic.node" type="Alethic.Node.AspNet.NodeSection, Alethic.Node.AspNet" />
+///   <section name="alethic.node.aspnet" type="Alethic.Node.AspNet.NodeSection, Alethic.Node.AspNet" />
 /// </configSections>
 ///
-/// <alethic.node mode="Adaptive" minEngineCount="1" engineCount="4" />
+/// <alethic.node.aspnet engineCount="2" maxConcurrencyPerEngine="4" acquireTimeout="00:00:10" />
 /// ]]></code>
 ///
 /// Read from the application's root: the pool is the application's, whatever folder a request is for. A site without
@@ -26,7 +26,7 @@ public sealed class NodeSection : ConfigurationSection
     /// <summary>
     /// The section's name in <c>web.config</c>.
     /// </summary>
-    public const string SectionName = "alethic.node";
+    public const string SectionName = "alethic.node.aspnet";
 
     /// <summary>
     /// Whether <see cref="System.Web.HttpRuntime.WebObjectActivator"/> is asked for the application's pool, and for what
@@ -40,10 +40,10 @@ public sealed class NodeSection : ConfigurationSection
     }
 
     /// <summary>
-    /// Whether the pool's size and limits are fixed or learned: <see cref="NodeEnginePoolOptions.Mode"/>. Fixed where
-    /// not set.
+    /// Whether the pool's size and limits are fixed or learned: <see cref="NodeEnginePoolOptions.Mode"/>. Learned
+    /// where not set.
     /// </summary>
-    [ConfigurationProperty("mode", DefaultValue = NodeEnginePoolMode.Fixed)]
+    [ConfigurationProperty("mode", DefaultValue = NodeEnginePoolMode.Adaptive)]
     public NodeEnginePoolMode Mode
     {
         get => (NodeEnginePoolMode)this["mode"];
@@ -62,9 +62,9 @@ public sealed class NodeSection : ConfigurationSection
     }
 
     /// <summary>
-    /// The number of engines, or, adapting, the most: <see cref="NodeEnginePoolOptions.EngineCount"/>. One where not set.
+    /// The most engines, or, fixed, how many: <see cref="NodeEnginePoolOptions.EngineCount"/>. 32 where not set.
     /// </summary>
-    [ConfigurationProperty("engineCount", DefaultValue = 1)]
+    [ConfigurationProperty("engineCount", DefaultValue = 32)]
     [IntegerValidator(MinValue = 1)]
     public int EngineCount
     {
