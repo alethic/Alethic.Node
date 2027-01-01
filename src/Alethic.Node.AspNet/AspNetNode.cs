@@ -15,10 +15,16 @@ namespace Alethic.Node.AspNet;
 /// The application's pool of Node engines.
 /// </summary>
 /// <remarks>
-/// The pool <see cref="HttpRuntime.WebObjectActivator"/> supplies, where the site has set one that supplies a
-/// <see cref="NodeEnginePool"/>; otherwise a default, made the first time it is wanted from the <c>alethic.node</c>
-/// section of <c>web.config</c> (<see cref="NodeSection"/>) and disposed of when the application shuts down. A pool the
-/// activator supplies is the site's to dispose of.
+/// The first of these the site has:
+/// <list type="number">
+/// <item>The pool it gave with <see cref="UsePool"/>.</item>
+/// <item>The one <see cref="HttpRuntime.WebObjectActivator"/> supplies, where the site has set one that supplies a
+/// <see cref="NodeEnginePool"/>, as <see cref="ContainerActivator"/> does from a container; unless the section says to
+/// ignore it (<see cref="NodeSection.UseWebObjectActivator"/>).</item>
+/// <item>A default, made the first time it is wanted from the <c>alethic.node</c> section of <c>web.config</c>
+/// (<see cref="NodeSection"/>) and disposed of when the application shuts down.</item>
+/// </list>
+/// A pool the site gave or its activator supplies is the site's to dispose of.
 ///
 /// Node starts once per process. ASP.NET restarts an application in a new AppDomain of the same process, and the new
 /// one cannot start Node again: its pool fails to start an engine until the process is recycled. Keep ASP.NET from
@@ -32,40 +38,42 @@ public static class AspNetNode
     /// </summary>
     static readonly TimeSpan StopTimeout = TimeSpan.FromSeconds(10);
 
-    static readonly object sync = new();
-
-    static NodeEnginePool? fallback;
+    static readonly ApplicationPool application = new(ReadSection, () => HttpRuntime.WebObjectActivator, Create);
 
     /// <summary>
-    /// The application's pool: the one <see cref="HttpRuntime.WebObjectActivator"/> supplies, or the default.
+    /// The application's pool.
     /// </summary>
-    public static NodeEnginePool Pool => HttpRuntime.WebObjectActivator?.GetService(typeof(NodeEnginePool)) as NodeEnginePool ?? Fallback;
+    public static NodeEnginePool Pool => application.Pool;
 
     /// <summary>
-    /// The default pool, made the first time it is wanted.
+    /// Gives the application its pool, ahead of any its activator supplies and of the <c>alethic.node</c> section. Call
+    /// it as the application starts, before anything uses Node.
     /// </summary>
-    static NodeEnginePool Fallback
+    /// <param name="pool">The pool, which stays the site's to dispose of.</param>
+    /// <exception cref="InvalidOperationException">The application has been given another pool, or has made its
+    /// default.</exception>
+    public static void UsePool(NodeEnginePool pool) => application.Use(pool);
+
+    /// <summary>
+    /// Reads the <c>alethic.node</c> section; a site without one gets every default.
+    /// </summary>
+    static NodeSection ReadSection()
     {
-        get
-        {
-            lock (sync)
-                return fallback ??= Create();
-        }
+        return (HostingEnvironment.IsHosted
+            ? WebConfigurationManager.GetSection(NodeSection.SectionName, HostingEnvironment.ApplicationVirtualPath)
+            : ConfigurationManager.GetSection(NodeSection.SectionName)) as NodeSection ?? new NodeSection();
     }
 
     /// <summary>
     /// Makes the default pool from the <c>alethic.node</c> section, and has it disposed of when the application shuts
     /// down.
     /// </summary>
-    static NodeEnginePool Create()
+    /// <param name="section">The section.</param>
+    /// <param name="activator">The site's activator, for what the pool logs and what its engines are configured
+    /// with.</param>
+    static NodeEnginePool Create(NodeSection section, IServiceProvider? activator)
     {
-        var section = (HostingEnvironment.IsHosted
-            ? WebConfigurationManager.GetSection(NodeSection.SectionName, HostingEnvironment.ApplicationVirtualPath)
-            : ConfigurationManager.GetSection(NodeSection.SectionName)) as NodeSection ?? new NodeSection();
-
-        // What the site's activator supplies, where it has one, for what the pool logs and what its engines are
-        // configured with.
-        var services = HttpRuntime.WebObjectActivator ?? NoServices.Instance;
+        var services = activator ?? NoServices.Instance;
         var loggerFactory = services.GetService(typeof(ILoggerFactory)) as ILoggerFactory ?? NullLoggerFactory.Instance;
 
         var created = new NodeEnginePool(section.ToOptions(), loggerFactory, services);

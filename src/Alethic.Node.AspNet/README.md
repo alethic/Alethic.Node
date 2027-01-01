@@ -23,10 +23,22 @@ IIS Express in its 64-bit edition.
   <section name="alethic.node" type="Alethic.Node.AspNet.NodeSection, Alethic.Node.AspNet" />
 </configSections>
 
-<alethic.node engineCount="2" maxConcurrencyPerEngine="4" acquireTimeout="00:00:10" />
+<alethic.node mode="Adaptive" minEngineCount="1" engineCount="4" />
 ```
 
-A site with a container supplies its own pool, with every option, through `HttpRuntime.WebObjectActivator`.
+`maxConcurrencyPerEngine`, `acquireTimeout`, `libNodePath` and `baseDirectory` can be set there too.
+
+A site with a container registers the pool in it, as a single instance with every option, and gives the container to
+ASP.NET as the application starts:
+
+```csharp
+HttpRuntime.WebObjectActivator = new ContainerActivator(() => services);
+```
+
+That is for the whole site: handlers and modules can then take what is registered in their constructors, and so can
+pages and controls where `<httpRuntime targetFramework="4.7.2" />` or later is set. Those with a constructor that takes
+nothing are made as before. To give the package its pool and nothing else, call
+`AspNetNode.UsePool(pool)` instead. A site whose activator should not be asked sets `useWebObjectActivator="false"`.
 
 ## Work for a request
 

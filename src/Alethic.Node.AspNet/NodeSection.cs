@@ -5,8 +5,8 @@ using System.Web.Hosting;
 namespace Alethic.Node.AspNet;
 
 /// <summary>
-/// The <c>alethic.node</c> section of <c>web.config</c>: the application's default pool of Node engines, made where
-/// <see cref="System.Web.HttpRuntime.WebObjectActivator"/> supplies none.
+/// The <c>alethic.node</c> section of <c>web.config</c>: the application's default pool of Node engines, made where the
+/// site gives none (<see cref="AspNetNode"/>).
 /// </summary>
 /// <remarks>
 /// <code language="xml"><![CDATA[
@@ -14,7 +14,7 @@ namespace Alethic.Node.AspNet;
 ///   <section name="alethic.node" type="Alethic.Node.AspNet.NodeSection, Alethic.Node.AspNet" />
 /// </configSections>
 ///
-/// <alethic.node engineCount="2" maxConcurrencyPerEngine="4" acquireTimeout="00:00:10" />
+/// <alethic.node mode="Adaptive" minEngineCount="1" engineCount="4" />
 /// ]]></code>
 ///
 /// Read from the application's root: the pool is the application's, whatever folder a request is for. A site without
@@ -29,7 +29,40 @@ public sealed class NodeSection : ConfigurationSection
     public const string SectionName = "alethic.node";
 
     /// <summary>
-    /// The number of engines: <see cref="NodeEnginePoolOptions.EngineCount"/>. One where not set.
+    /// Whether <see cref="System.Web.HttpRuntime.WebObjectActivator"/> is asked for the application's pool, and for what
+    /// the default one logs with. So where not set; where <see langword="false"/>, the activator is ignored for both.
+    /// </summary>
+    [ConfigurationProperty("useWebObjectActivator", DefaultValue = true)]
+    public bool UseWebObjectActivator
+    {
+        get => (bool)this["useWebObjectActivator"];
+        set => this["useWebObjectActivator"] = value;
+    }
+
+    /// <summary>
+    /// Whether the pool's size and limits are fixed or learned: <see cref="NodeEnginePoolOptions.Mode"/>. Fixed where
+    /// not set.
+    /// </summary>
+    [ConfigurationProperty("mode", DefaultValue = NodeEnginePoolMode.Fixed)]
+    public NodeEnginePoolMode Mode
+    {
+        get => (NodeEnginePoolMode)this["mode"];
+        set => this["mode"] = value;
+    }
+
+    /// <summary>
+    /// The fewest engines, adapting: <see cref="NodeEnginePoolOptions.MinEngineCount"/>. One where not set.
+    /// </summary>
+    [ConfigurationProperty("minEngineCount", DefaultValue = 1)]
+    [IntegerValidator(MinValue = 1)]
+    public int MinEngineCount
+    {
+        get => (int)this["minEngineCount"];
+        set => this["minEngineCount"] = value;
+    }
+
+    /// <summary>
+    /// The number of engines, or, adapting, the most: <see cref="NodeEnginePoolOptions.EngineCount"/>. One where not set.
     /// </summary>
     [ConfigurationProperty("engineCount", DefaultValue = 1)]
     [IntegerValidator(MinValue = 1)]
@@ -40,7 +73,7 @@ public sealed class NodeSection : ConfigurationSection
     }
 
     /// <summary>
-    /// The leases one engine takes at a time: <see cref="NodeEnginePoolOptions.MaxConcurrencyPerEngine"/>. Four where
+    /// The leases one engine takes at a time, or, adapting, the most: <see cref="NodeEnginePoolOptions.MaxConcurrencyPerEngine"/>. Four where
     /// not set.
     /// </summary>
     [ConfigurationProperty("maxConcurrencyPerEngine", DefaultValue = 4)]
@@ -91,6 +124,8 @@ public sealed class NodeSection : ConfigurationSection
     {
         return new NodeEnginePoolOptions()
         {
+            Mode = Mode,
+            MinEngineCount = MinEngineCount,
             EngineCount = EngineCount,
             MaxConcurrencyPerEngine = MaxConcurrencyPerEngine,
             AcquireTimeout = AcquireTimeout,
