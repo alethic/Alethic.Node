@@ -75,5 +75,6 @@ a catch-all route needs `RouteTable.Routes.Ignore("{resource}.axd/{*pathInfo}")`
 
 ## One Node per process
 
-ASP.NET restarts an application in a new AppDomain of the same process, where Node cannot start again. Keep the site
-from restarting in place (`<httpRuntime fcnMode="Disabled" />`) and recycle the application pool to deploy.
+ASP.NET restarts an application in a new AppDomain of the same process. The new one starts engines of its own on the
+Node already running, while the old one finishes its requests. A render that outlasts the old one's shutdown can end
+the process, and a different version of LibNode needs the application pool recycled.

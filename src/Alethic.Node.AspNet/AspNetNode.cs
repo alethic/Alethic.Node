@@ -21,8 +21,8 @@ namespace Alethic.Node.AspNet;
 /// cref="NodeSection"/>) and disposed of when the application shuts down. A pool the activator supplies is the site's to dispose of.
 ///
 /// Node starts once per process. ASP.NET restarts an application in a new AppDomain of the same process, and the new
-/// one cannot start Node again: its pool fails to start an engine until the process is recycled. Keep ASP.NET from
-/// restarting applications in place where they run Node.
+/// one's pool starts its engines on the Node already running. The old one's has to be disposed of before its AppDomain
+/// unloads, which the default pool is.
 /// </remarks>
 public static class AspNetNode
 {

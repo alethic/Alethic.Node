@@ -18,9 +18,9 @@ namespace Alethic.Node;
 ///
 /// Node's statics are per AppDomain, as this is, and a process can hold more than one: ASP.NET on .NET Framework
 /// starts a new AppDomain in the same process when an application restarts, while the native library the old one
-/// loaded stays loaded. So a library already loaded when there is no platform here is one a platform elsewhere in the
-/// process owns, and starting another would fail natively; that is refused instead, where it can be detected, which
-/// is Windows.
+/// loaded stays loaded, and its platform with it. There, an AppDomain attaches to the platform another created through
+/// here. A library loaded by anything else when there is no platform here is one a platform elsewhere in the process
+/// owns, and starting another would fail natively; that is refused instead, where it can be detected, which is Windows.
 /// </remarks>
 static class NodeRuntimeHost
 {
@@ -50,15 +50,24 @@ static class NodeRuntimeHost
             if (NodeEmbeddingPlatform.Current is NodeEmbeddingPlatform current)
                 return Verify(current, libNodePath);
 
+#if NETFRAMEWORK
+            using var shared = SharedPlatform.Lock();
+            if (SharedPlatform.Attach() is NodeEmbeddingPlatform attached)
+                return attached;
+#endif
+
             if (IsLoaded(libNodePath))
                 throw new InvalidOperationException(
-                    $"The Node runtime '{libNodePath ?? LibNodeLocator.FileName}' is already loaded in this process, by something other than this AppDomain, such as an earlier one. Node cannot be started a second time in one process.");
+                    $"The Node runtime '{libNodePath ?? LibNodeLocator.FileName}' is already loaded in this process, by something other than Alethic.Node. Node cannot be started a second time in one process.");
 
             LibNodeLocator.Verify(libNodePath);
 
             var platform = new NodeEmbeddingPlatform(new NodeEmbeddingPlatformSettings() { LibNodePath = libNodePath });
             loadedFrom = libNodePath;
             created = true;
+#if NETFRAMEWORK
+            SharedPlatform.Record(platform, GetModuleHandle(libNodePath ?? LibNodeLocator.FileName));
+#endif
             return platform;
         }
     }
