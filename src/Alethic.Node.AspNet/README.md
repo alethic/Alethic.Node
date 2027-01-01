@@ -36,9 +36,8 @@ HttpRuntime.WebObjectActivator = new ContainerActivator(() => services);
 ```
 
 That is for the whole site: handlers and modules can then take what is registered in their constructors, and so can
-pages and controls where `<httpRuntime targetFramework="4.7.2" />` or later is set. Those with a constructor that takes
-nothing are made as before. To give the package its pool and nothing else, call
-`AspNetNode.UsePool(pool)` instead. A site whose activator should not be asked sets `useWebObjectActivator="false"`.
+pages and controls where `<httpRuntime targetFramework="4.7.2" />` or later is set. Those with a constructor that
+takes nothing are made as before. A site whose activator should not be asked sets `useWebObjectActivator="false"`.
 
 ## Work for a request
 

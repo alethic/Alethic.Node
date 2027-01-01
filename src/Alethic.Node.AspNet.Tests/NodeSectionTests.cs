@@ -1,8 +1,11 @@
 using System;
 using System.Configuration;
 using System.IO;
+using System.Threading.Tasks;
 using System.Web;
 
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace Alethic.Node.AspNet.Tests;
@@ -92,6 +95,55 @@ public class NodeSectionTests
 
             HttpRuntime.WebObjectActivator = new SuppliesNothing();
             Assert.AreSame(first, AspNetNode.Pool);
+
+            using var services = new ServiceCollection().AddLogging().BuildServiceProvider();
+            HttpRuntime.WebObjectActivator = new ContainerActivator(() => services);
+            Assert.AreSame(first, AspNetNode.Pool);
+        }
+        finally
+        {
+            HttpRuntime.WebObjectActivator = previous;
+        }
+    }
+
+    /// <summary>
+    /// A container's pool is the application's, asked for each time.
+    /// </summary>
+    [TestMethod]
+    public async Task A_container_supplies_its_pool()
+    {
+        var previous = HttpRuntime.WebObjectActivator;
+        await using var pool = new NodeEnginePool(new NodeEnginePoolOptions(), NullLoggerFactory.Instance, new SuppliesNothing());
+
+        try
+        {
+            using var services = new ServiceCollection().AddSingleton(pool).BuildServiceProvider();
+            HttpRuntime.WebObjectActivator = new ContainerActivator(() => services);
+            Assert.AreSame(pool, AspNetNode.Pool);
+
+            HttpRuntime.WebObjectActivator = null;
+            Assert.AreNotSame(pool, AspNetNode.Pool);
+        }
+        finally
+        {
+            HttpRuntime.WebObjectActivator = previous;
+        }
+    }
+
+    /// <summary>
+    /// The section can say to ignore the activator.
+    /// </summary>
+    [TestMethod]
+    public void The_section_can_ignore_the_activator()
+    {
+        var previous = HttpRuntime.WebObjectActivator;
+        try
+        {
+            var activator = new SuppliesNothing();
+            HttpRuntime.WebObjectActivator = activator;
+
+            Assert.AreSame(activator, AspNetNode.Activator(new NodeSection()));
+            Assert.IsNull(AspNetNode.Activator(new NodeSection() { UseWebObjectActivator = false }));
         }
         finally
         {
