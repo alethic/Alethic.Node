@@ -120,7 +120,10 @@ public sealed class HandlerMap
         var relative = path.TrimStart('/');
         if (FindType(relative) is string typeName)
         {
-            var instance = Activator.CreateInstance(Type.GetType(typeName, true));
+            var type = Type.GetType(typeName, true);
+
+            // As ASP.NET makes it, where the site has set an activator.
+            var instance = HttpRuntime.WebObjectActivator?.GetService(type) ?? Activator.CreateInstance(type);
             return instance is IHttpHandlerFactory factory
                 ? factory.GetHandler(context, "GET", "/" + relative, HostingEnvironment.MapPath("~/" + relative))
                 : (IHttpHandler)instance;
