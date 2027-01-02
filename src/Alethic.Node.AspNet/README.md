@@ -31,16 +31,26 @@ IIS Express in its 64-bit edition.
 `engineCount` is the most engines; with `mode="Fixed"`, it is how many there are. `minEngineCount`,
 `maxConcurrencyPerEngine`, `acquireTimeout`, `libNodePath` and `baseDirectory` can be set there too.
 
-A site with a container registers the pool in it, as a single instance with every option, and gives the container to
-ASP.NET as the application starts:
+A site with a container registers the pool in it, as a single instance with every option, and gives it to the package as
+the application starts, before anything uses Node:
+
+```csharp
+AspNetNode.UsePool(services.GetRequiredService<NodeEnginePool>());
+```
+
+It comes before every other, and changes nothing else about the site. The site disposes of it as the application ends,
+by disposing of the container.
+
+The container can instead be ASP.NET's activator, which is asked for the pool where none was given:
 
 ```csharp
 HttpRuntime.WebObjectActivator = new ContainerActivator(() => services);
 ```
 
-That is for the whole site: handlers and modules can then take what is registered in their constructors, and so can
-pages and controls where `<httpRuntime targetFramework="4.7.2" />` or later is set. Those with a constructor that
-takes nothing are made as before. A site whose activator should not be asked sets `useWebObjectActivator="false"`.
+ASP.NET then asks it for every handler and module, and, where `<httpRuntime targetFramework="4.7.2" />` or later is set,
+for every page and control, so choose it for that, not for the pool alone. All of those can then take what is registered
+in their constructors, and those with a constructor that takes nothing are made as before. A site whose activator should
+not be asked for the pool sets `useWebObjectActivator="false"`.
 
 ## Work for a request
 

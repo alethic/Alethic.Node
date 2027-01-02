@@ -15,10 +15,16 @@ namespace Alethic.Node.AspNet;
 /// The application's pool of Node engines.
 /// </summary>
 /// <remarks>
-/// The pool <see cref="HttpRuntime.WebObjectActivator"/> supplies, where the site has set one that supplies a
-/// <see cref="NodeEnginePool"/>, as <see cref="ContainerActivator"/> does from a container; otherwise a default, made
-/// the first time it is wanted from the <c>alethic.node.aspnet</c> section of <c>web.config</c> (<see
-/// cref="NodeSection"/>) and disposed of when the application shuts down. A pool the activator supplies is the site's to dispose of.
+/// The first of these the site has:
+/// <list type="number">
+/// <item>The pool it gave with <see cref="UsePool"/>.</item>
+/// <item>The one <see cref="HttpRuntime.WebObjectActivator"/> supplies, where the site has set one that supplies a
+/// <see cref="NodeEnginePool"/>, as <see cref="ContainerActivator"/> does from a container, unless the section says to
+/// ignore it (<see cref="NodeSection.UseWebObjectActivator"/>).</item>
+/// <item>A default, made the first time it is wanted from the <c>alethic.node.aspnet</c> section of <c>web.config</c>
+/// (<see cref="NodeSection"/>) and disposed of when the application shuts down.</item>
+/// </list>
+/// A pool the site gave or its activator supplies is the site's to dispose of.
 ///
 /// Node starts once per process. ASP.NET restarts an application in a new AppDomain of the same process, and the new
 /// one's pool starts its engines on the Node already running. The old one's has to be disposed of before its AppDomain
@@ -35,22 +41,51 @@ public static class AspNetNode
     static readonly object sync = new();
 
     static NodeSection? section;
+    static volatile NodeEnginePool? given;
     static NodeEnginePool? fallback;
 
     /// <summary>
-    /// The application's pool: the one <see cref="HttpRuntime.WebObjectActivator"/> supplies, or the default.
+    /// The application's pool: the one the site gave, the one <see cref="HttpRuntime.WebObjectActivator"/> supplies, or
+    /// the default.
     /// </summary>
-    public static NodeEnginePool Pool => Activator(Section)?.GetService(typeof(NodeEnginePool)) as NodeEnginePool ?? Fallback;
+    public static NodeEnginePool Pool => given ?? Activator(Section)?.GetService(typeof(NodeEnginePool)) as NodeEnginePool ?? Fallback;
 
     /// <summary>
-    /// The default pool, made the first time it is wanted.
+    /// Gives the application its pool, ahead of any its activator supplies and of the <c>alethic.node.aspnet</c> section.
+    /// Call it as the application starts, before anything uses Node. It starts no engine.
+    /// </summary>
+    /// <remarks>
+    /// For a site that has a pool, in its container or otherwise, and no wish for an activator, which ASP.NET would ask for
+    /// everything else it makes as well.
+    /// </remarks>
+    /// <param name="pool">The pool, which stays the site's to dispose of.</param>
+    /// <exception cref="InvalidOperationException">The application has been given another pool, or has made its
+    /// default.</exception>
+    public static void UsePool(NodeEnginePool pool)
+    {
+        if (pool is null)
+            throw new ArgumentNullException(nameof(pool));
+
+        lock (sync)
+        {
+            if (fallback is not null)
+                throw new InvalidOperationException("The application's default Node pool has already been made: give it one before anything uses it, as the application starts.");
+            if (given is not null && given != pool)
+                throw new InvalidOperationException("The application has already been given a Node pool.");
+
+            given = pool;
+        }
+    }
+
+    /// <summary>
+    /// The default pool, made the first time it is wanted, unless the site gave one meanwhile.
     /// </summary>
     static NodeEnginePool Fallback
     {
         get
         {
             lock (sync)
-                return fallback ??= Create();
+                return given ?? (fallback ??= Create());
         }
     }
 
