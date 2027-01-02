@@ -51,15 +51,23 @@ public class ComponentServerRenderTests
 
         const NotHtml = () => 42;
 
-        module.exports = {
+        const components = {
             Echo,
             Command,
             Fetch,
             Ignores,
             Counts,
             NotHtml,
-            Nested: { Deeper: { Echo } },
-            async render(component, props, state) {
+            'Any name. At all/1': Echo,
+        };
+
+        module.exports = {
+            async render(name, props, state) {
+                const component = components[name];
+                if (component === undefined) {
+                    throw new Error(`no component ${name}`);
+                }
+
                 return await component(props, state);
             },
         };
@@ -122,25 +130,26 @@ public class ComponentServerRenderTests
     }
 
     /// <summary>
-    /// A name is a dotted path through the module's exports, and the component found is what <c>render</c> is given.
+    /// The module's <c>render</c> is given the name as it is written, dots and all.
     /// </summary>
     [TestMethod]
-    public async Task A_name_is_a_path_through_the_exports()
+    public async Task A_name_is_passed_as_it_is_written()
     {
-        var rendered = await ComponentServerRender.RenderAsync(Request(), pool, Bundle, [Outlet("a", "Nested.Deeper.Echo", new ComponentObject { { "x", 1 } })], TimeSpan.FromSeconds(30));
+        var rendered = await ComponentServerRender.RenderAsync(Request(), pool, Bundle, [Outlet("a", "Any name. At all/1", new ComponentObject { { "x", 1 } })], TimeSpan.FromSeconds(30));
         Assert.AreEqual("""{"x":1}""", rendered["a"].Html);
     }
 
     /// <summary>
-    /// A name the module has nothing at fails that component, naming it, and leaves the others to render.
+    /// A name the module does not know fails that component, with what the module says of it, and leaves the others to
+    /// render.
     /// </summary>
     [TestMethod]
-    public async Task A_name_the_module_lacks_fails_its_component()
+    public async Task A_name_the_module_does_not_know_fails_its_component()
     {
-        var rendered = await ComponentServerRender.RenderAsync(Request(), pool, Bundle, [Outlet("a", "Nested.Missing", []), Outlet("b", "Echo", [])], TimeSpan.FromSeconds(30));
+        var rendered = await ComponentServerRender.RenderAsync(Request(), pool, Bundle, [Outlet("a", "Missing", []), Outlet("b", "Echo", [])], TimeSpan.FromSeconds(30));
 
         Assert.IsNull(rendered["a"].Html);
-        StringAssert.Contains(rendered["a"].Error!.Message, "Nested.Missing");
+        Assert.AreEqual("no component Missing", rendered["a"].Error!.Message);
         Assert.AreEqual("{}", rendered["b"].Html);
     }
 

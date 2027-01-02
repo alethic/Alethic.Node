@@ -12,9 +12,8 @@ import { ContentHost } from "./ContentHost";
  * each of them sees — although they are scattered through markup the server rendered. There is no
  * router: navigating is the page's business.
  *
- * The browser entry exports the `outlet` this makes, beside the components. `Component` writes the
- * import, finds the component in the module by the name the page gave it, and calls `outlet` with it. It
- * calls `remove` on what `outlet` returns when the component's element leaves the page, and `update` when
+ * The browser entry's `outlet` finds the component by the name the page gave it, and hands it to what this
+ * makes. `Component` writes the import, and calls `outlet`. It calls `remove` on what `outlet` returns when the component's element leaves the page, and `update` when
  * the control is placed again, as a partial postback that renders it again does: the component keeps its
  * place in the tree, so React keeps its state, and is given the new element and props.
  *
@@ -186,7 +185,7 @@ function createBox() {
 }
 
 /**
- * Makes the page's tree, and the `outlet` that places components in it. The tree is started by the first
+ * Makes the page's tree, and what places components in it. The tree is started by the first
  * component placed.
  * @param options how the tree is made
  */

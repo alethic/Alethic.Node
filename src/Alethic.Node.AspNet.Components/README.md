@@ -54,7 +54,7 @@ protected void rcPanel_Command(object sender, ComponentCommandEventArgs e)
 }
 ```
 
-`Name` is the component's export, or a dotted path to it. A prop with named children is an object, with unnamed
+`Name` is the name your client knows the component by. A prop with named children is an object, with unnamed
 ones an array; `Value='<%# … %>'` binds. A callback is a function returning a promise; calling it raises `Command`,
 which bubbles as a button's does. A `Task` result needs `Async="true"`. `OnClientCommand` names a script function
 that sees the command first and may return `false` to keep it in the browser.
@@ -101,14 +101,27 @@ The content is shown whatever becomes of the component:
 
 ## The modules
 
-Each build exports the components and one function. How they render is yours: these use React.
+Each build exports one function, which is given the control's `Name` as it is written and finds the component itself.
+What names mean, and how components render, is yours: these use React, and take a name for an export, or a dotted path
+through one, such as `Catalog.ProductCard`. Both modules share the lookup:
 
-**Browser: `outlet(component, element, props)`** places the component in the element, which holds the server's HTML,
+```ts
+export function findComponent(components, name) {
+    const component = name.split(".").reduce((at, key) => at?.[key], components);
+    if (component == null) throw new Error(`There is no component ${name}.`);
+    return component;
+}
+```
+
+**Browser: `outlet(name, element, props)`** places the component in the element, which holds the server's HTML,
 and returns a remover, or `{ remove(), update(element, props) }`. With `update`, a partial postback that renders the
 control again hands the component its new element and props, and its state lives on.
 
 ```tsx
-export function outlet(Component, element, props) {
+import * as components from "./components";
+
+export function outlet(name, element, props) {
+    const Component = findComponent(components, name);
     const container = document.createElement("div");
     element.replaceChildren(container);
     const root = createRoot(container);
@@ -120,11 +133,12 @@ export function outlet(Component, element, props) {
 }
 ```
 
-**Server: `render(component, props, state)`** returns the component's HTML or throws. `state` is one object shared by
+**Server: `render(name, props, state)`** returns the component's HTML or throws. `state` is one object shared by
 the page's components, for a cache. A `fetch` of the site is answered in process, as the visitor.
 
 ```tsx
-export async function render(Component, props, state) {
+export async function render(name, props, state) {
+    const Component = findComponent(components, name);
     let failure;
     const { prelude } = await prerender(<Component {...props} />, { onError: e => { failure ??= e; } });
     if (failure !== undefined) throw failure;

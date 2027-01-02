@@ -6,15 +6,15 @@
     <h1>Global scope</h1>
     <p>
         A <code>Component</code> with no <code>Module</code> takes the page's global scope as its module: its
-        <code>outlet</code> and its component are whatever the page's own scripts put there. Here that is a plain script,
+        <code>outlet</code>, and the components it knows, are whatever the page's own scripts put there. Here that is a plain script,
         no module and no framework, and with no <code>ServerModule</code> the component renders only in the browser. Its
         command works as any component's does.
     </p>
 
     <script>
         // A plain script, not a module: what it defines is in the page's global scope, before the components' scripts run.
-        window.outlet = function (component, element, props) {
-            element.replaceChildren(component(props));
+        window.outlet = function (name, element, props) {
+            element.replaceChildren(window.Plain[name](props));
             return function () { element.replaceChildren(); };
         };
 
@@ -38,7 +38,7 @@
         };
     </script>
 
-    <node:Component ID="Plain" runat="server" Module="" ServerModule="" Name="Plain.Greeting" OnCommand="Plain_Command">
+    <node:Component ID="Plain" runat="server" Module="" ServerModule="" Name="Greeting" OnCommand="Plain_Command">
         <node:ComponentProp Name="name" Value="Ada" />
         <node:ComponentCallback Name="onGreet" CommandName="Greet" />
     </node:Component>

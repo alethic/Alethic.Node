@@ -14,8 +14,7 @@ namespace Alethic.Node.AspNet.Components;
 /// Renders a page's components to HTML with a server module's <c>render</c>, on a Node engine, as the page's request.
 /// </summary>
 /// <remarks>
-/// Each component is found in the module by its name, an export or a dotted path through one; a name the module has
-/// nothing at fails that component. The module's <c>render(component, props, state)</c> renders one component to HTML,
+/// The module's <c>render(name, props, state)</c> renders one component, by the name its control gives, to HTML,
 /// or throws: it is all a module provides. Content of the page in the props is an object whose <c>html</c> stands for it
 /// where the component places it, marked with <c>Symbol.for("alethic.node.content")</c>. The rest is the library's, in <see cref="PageScript"/>, which the engine is
 /// given once: it renders a page's components one after another, all with the same <c>page</c> object, which they
@@ -116,11 +115,11 @@ internal static class ComponentServerRender
                 const page = { pending: 0, unhandled: new Map() };
                 const rendered = {};
 
-                for (const { id, component, props } of requests) {
+                for (const { id, name, props } of requests) {
                     let html;
                     let failure;
                     try {
-                        html = await render(component, track(props, page, id), state);
+                        html = await render(name, track(props, page, id), state);
                         if (typeof html !== 'string') {
                             throw new TypeError(`The server module's render resolved to ${typeof html}, not a string of HTML.`);
                         }
@@ -163,12 +162,11 @@ internal static class ComponentServerRender
     public static async Task<IReadOnlyDictionary<string, ComponentRendered>> RenderAsync(NodeRequest request, NodeEnginePool pool, NodeModuleSource module, IReadOnlyList<ComponentOutlet> outlets, TimeSpan timeout)
     {
         var failures = new ConcurrentDictionary<string, Exception>();
-        var missing = new ConcurrentDictionary<string, string>();
         using var cancel = new CancellationTokenSource(timeout);
 
         try
         {
-            return Read(await request.RunAsync(pool, module, Work(request, outlets, failures, missing), cancel.Token), outlets, failures, missing);
+            return Read(await request.RunAsync(pool, module, Work(request, outlets, failures), cancel.Token), outlets, failures);
         }
         catch (OperationCanceledException) when (cancel.IsCancellationRequested)
         {
@@ -190,12 +188,11 @@ internal static class ComponentServerRender
     public static IReadOnlyDictionary<string, ComponentRendered> Render(NodeRequest request, NodeEnginePool pool, NodeModuleSource module, IReadOnlyList<ComponentOutlet> outlets, TimeSpan timeout)
     {
         var failures = new ConcurrentDictionary<string, Exception>();
-        var missing = new ConcurrentDictionary<string, string>();
         using var cancel = new CancellationTokenSource(timeout);
 
         try
         {
-            return Read(request.Run(pool, module, Work(request, outlets, failures, missing), cancel.Token), outlets, failures, missing);
+            return Read(request.Run(pool, module, Work(request, outlets, failures), cancel.Token), outlets, failures);
         }
         catch (OperationCanceledException) when (cancel.IsCancellationRequested)
         {
@@ -204,14 +201,12 @@ internal static class ComponentServerRender
     }
 
     /// <summary>
-    /// The render, on the engine's thread: each component found in the module, and the page rendered with the module's
-    /// <c>render</c>.
+    /// The render, on the engine's thread: the page rendered with the module's <c>render</c>.
     /// </summary>
     /// <param name="request">The request.</param>
     /// <param name="outlets">The components.</param>
     /// <param name="failures">What failed commands threw, by the id their rejections carry.</param>
-    /// <param name="missing">Why components were not found, by their element's id.</param>
-    static Func<JSValue, Task<string>> Work(NodeRequest request, IReadOnlyList<ComponentOutlet> outlets, ConcurrentDictionary<string, Exception> failures, ConcurrentDictionary<string, string> missing)
+    static Func<JSValue, Task<string>> Work(NodeRequest request, IReadOnlyList<ComponentOutlet> outlets, ConcurrentDictionary<string, Exception> failures)
     {
         return async exports =>
         {
@@ -223,15 +218,9 @@ internal static class ComponentServerRender
             var count = 0;
             foreach (var outlet in outlets)
             {
-                if (Find(exports, outlet.Component) is not JSValue component)
-                {
-                    missing[outlet.Id] = $"The server module has no {outlet.Component}.";
-                    continue;
-                }
-
                 var item = JSValue.CreateObject();
                 item["id"] = outlet.Id;
-                item["component"] = component;
+                item["name"] = outlet.Component;
                 item["props"] = ToJS(outlet.Props, name => Callback(request, outlet, name, failures), outlet.Content);
                 requests[count++] = item;
             }
@@ -255,26 +244,6 @@ internal static class ComponentServerRender
         bridge = JSValue.RunScript(PageScript);
         global[BridgeName] = bridge;
         return bridge;
-    }
-
-    /// <summary>
-    /// What a name is in a module's exports: an export, or a dotted path through one; <see langword="null"/> where it is
-    /// nothing. On the engine's thread.
-    /// </summary>
-    /// <param name="exports">The module's exports.</param>
-    /// <param name="name">The name.</param>
-    static JSValue? Find(JSValue exports, string name)
-    {
-        var at = exports;
-        foreach (var key in name.Split('.'))
-        {
-            if (at.IsObject() == false && at.IsFunction() == false)
-                return null;
-
-            at = at[key];
-        }
-
-        return at.IsNullOrUndefined() ? null : (JSValue?)at;
     }
 
     /// <summary>
@@ -384,13 +353,10 @@ internal static class ComponentServerRender
     /// <param name="json">What it answered.</param>
     /// <param name="outlets">The components it was asked to render.</param>
     /// <param name="failures">What failed commands threw, by the id their rejections carry.</param>
-    /// <param name="missing">Why components were not found, by their element's id.</param>
     /// <exception cref="InvalidOperationException">It said nothing of a component it was asked to render.</exception>
-    static IReadOnlyDictionary<string, ComponentRendered> Read(string json, IReadOnlyList<ComponentOutlet> outlets, ConcurrentDictionary<string, Exception> failures, ConcurrentDictionary<string, string> missing)
+    static IReadOnlyDictionary<string, ComponentRendered> Read(string json, IReadOnlyList<ComponentOutlet> outlets, ConcurrentDictionary<string, Exception> failures)
     {
         var read = JsonSerializer.Deserialize<Dictionary<string, ComponentRendered>>(json, ReadOptions) ?? [];
-        foreach (var pair in missing)
-            read[pair.Key] = new ComponentRendered() { Error = new ComponentRenderError() { Message = pair.Value } };
 
         foreach (var outlet in outlets)
             if (read.ContainsKey(outlet.Id) == false)

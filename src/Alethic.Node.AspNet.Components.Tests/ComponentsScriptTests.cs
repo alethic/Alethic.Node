@@ -73,10 +73,9 @@ public class ComponentsScriptTests
         console.error = e => errors.push(String(e));
 
         // The page's global scope is the module.
-        globalThis.Shell = {};
         const key = Symbol.for('alethic.node.content');
         const contentOf = props => props.children?.[key] === true ? props.children : undefined;
-        globalThis.outlet = (component, element, props) => {
+        globalThis.outlet = (name, element, props) => {
             const content = contentOf(props);
             log.push(`place ${element.id} ${content === undefined ? 'bare' : content.rendered}`);
             if (props.fail) {
@@ -91,7 +90,7 @@ public class ComponentsScriptTests
         };
 
         const place = (id, { props, ...more } = {}) => AlethicNodeComponents.place({
-            id, target: id, name: ['Shell'], ...more,
+            id, target: id, name: 'Shell', ...more,
             props: { ...props, ...(more.content ? { children: { $componentContent: 'children' } } : {}) },
         });
         const inside = id => document.getElementById(id).all().some(i => 'data-node-content' in i.attributes);
@@ -166,12 +165,45 @@ public class ComponentsScriptTests
         Assert.AreEqual("""[true,true,"x"]""", await RunAsync("""
             body.appendChild(new Element('a', {}, [new Element('left', { 'data-node-content': 'a:slots.left' })]));
             let got;
-            globalThis.outlet = (component, element, props) => { got = props; };
-            await AlethicNodeComponents.place({ id: 'a', name: ['Shell'], content: ['slots.left'], props: {
+            globalThis.outlet = (name, element, props) => { got = props; };
+            await AlethicNodeComponents.place({ id: 'a', name: 'Shell', content: ['slots.left'], props: {
                 slots: { left: { $componentContent: 'slots.left' } },
                 data: { $componentContent: 'x' },
             } });
             return [got.slots.left[key], got.slots.left.element.id === 'left', got.data.$componentContent];
+            """));
+    }
+
+    /// <summary>
+    /// An outlet is given the name as it is written, and what it throws for one is reported with the control it is of.
+    /// </summary>
+    [TestMethod]
+    public async Task An_outlet_is_given_the_name()
+    {
+        Assert.AreEqual("""["Catalog.Card","The component Catalog.Card of a could not be placed: no such thing","no such thing"]""", await RunAsync("""
+            body.appendChild(new Element('a'));
+            let given;
+            globalThis.outlet = name => {
+                given = name;
+                throw new Error('no such thing');
+            };
+            const error = await place('a', { name: 'Catalog.Card' }).catch(e => e);
+            return [given, error.message, error.cause.message];
+            """));
+    }
+
+    /// <summary>
+    /// Placed again under another name, the component is another, and not the one there was with new props.
+    /// </summary>
+    [TestMethod]
+    public async Task Another_name_is_another_component()
+    {
+        Assert.AreEqual("""["place a bare","update a false","remove a","place a bare"]""", await RunAsync("""
+            body.appendChild(new Element('a', {}, [new Element('x')]));
+            await place('a');
+            await place('a');
+            await place('a', { name: 'Other' });
+            return log;
             """));
     }
 
@@ -256,7 +288,7 @@ public class ComponentsScriptTests
     [TestMethod]
     public async Task Content_outlives_an_outlet_that_throws()
     {
-        Assert.AreEqual("""["failed",true]""", await RunAsync("""
+        Assert.AreEqual("""["The component Shell of a could not be placed: failed",true]""", await RunAsync("""
             body.appendChild(control('a', true));
             const message = await place('a', { content: ["children"], props: { fail: true } }).catch(e => e.message);
             return [message, inside('a')];
@@ -290,7 +322,7 @@ public class ComponentsScriptTests
             const manager = { add_endRequest() { }, remove_endRequest() { }, beginAsyncPostBack: (...args) => posted.push(args) };
             globalThis.Sys = { WebForms: { PageRequestManager: { getInstance: () => manager } } };
             globalThis.__doPostBack = (...args) => posted.push(args);
-            globalThis.outlet = (component, element, props) => { props.onGo(1); };
+            globalThis.outlet = (name, element, props) => { props.onGo(1); };
             const props = { onGo: { $componentCommand: 'Go' } };
             body.appendChild(control('a', true));
             body.appendChild(control('b', true));
