@@ -17,6 +17,7 @@
                 <a href="/Partial.aspx">Partial postbacks</a>
                 <a href="/Async.aspx">Async page</a>
                 <a href="/Sync.aspx">Sync page</a>
+                <a href="/Surround.aspx">Around content</a>
                 <a href="/Errors.aspx">Errors</a>
                 <a href="/Globals.aspx">Global scope</a>
                 <a href="/Demo.aspx">Demo</a>

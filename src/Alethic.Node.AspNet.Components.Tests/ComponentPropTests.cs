@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Web.UI;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -95,6 +96,14 @@ public class ComponentPropTests
         var both = new ComponentProp() { Name = "both", Value = "x" };
         both.Controls.Add(new ComponentProp() { Name = "inner", Value = "y" });
         StringAssert.Contains(Assert.ThrowsExactly<InvalidOperationException>(() => both.ToValue()).Message, "'both'");
+
+        var content = new ComponentProp() { Name = "content", Value = "x" };
+        content.Controls.Add(new LiteralControl("<b>y</b>"));
+        StringAssert.Contains(Assert.ThrowsExactly<InvalidOperationException>(() => content.ToValue()).Message, "both a Value and content");
+
+        both.Value = null;
+        both.Controls.Add(new LiteralControl("<b>y</b>"));
+        StringAssert.Contains(Assert.ThrowsExactly<InvalidOperationException>(() => both.ToValue()).Message, "both nested props and content");
 
         var nestedNumber = new ComponentProp() { Name = "typed", Type = ComponentPropType.Number };
         nestedNumber.Controls.Add(new ComponentProp() { Name = "inner", Value = "y" });

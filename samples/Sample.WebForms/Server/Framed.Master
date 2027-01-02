@@ -1,0 +1,20 @@
+<%@ Master Language="C#" AutoEventWireup="true" CodeBehind="Framed.Master.cs" Inherits="Sample.WebForms.Framed" %>
+<!DOCTYPE html>
+<html lang="en">
+<head runat="server">
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Node components on Web Forms</title>
+    <link rel="stylesheet" href="/site.css" />
+</head>
+<body>
+    <form id="form" runat="server">
+        <%-- Around every page that uses this master: each page's own content is its children, which the
+             site's own control makes of what is between its tags. --%>
+        <sample:ReactComponent ID="Layout" runat="server" Name="Frame">
+            <node:ComponentProp Name="title" Value="The master page" />
+            <asp:ContentPlaceHolder ID="Main" runat="server" />
+        </sample:ReactComponent>
+    </form>
+</body>
+</html>

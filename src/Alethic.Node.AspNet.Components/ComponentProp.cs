@@ -15,7 +15,8 @@ namespace Alethic.Node.AspNet.Components;
 /// A prop is a JavaScript value. Its <see cref="Value"/> is a scalar, read as its <see cref="Type"/>: text written in
 /// markup is a string unless a type says otherwise. Props nested inside it make it an object where they have names, its
 /// members, and an array where they have none, its items in order. A <see cref="ComponentCallback"/> nested among them
-/// is a callback. A prop that declares nothing is <c>null</c>.
+/// is a callback. Any other markup or controls inside it make it content of the page, which Web Forms renders where the
+/// component places it. A prop that declares nothing is <c>null</c>.
 ///
 /// A value bound with a data-binding expression keeps its own type: <c>Value='&lt;%# Order.Lines.Count %&gt;'</c> is a
 /// number, and an object or a list is an object or an array, as from code. Bound values are there once the control is
@@ -54,13 +55,40 @@ public class ComponentProp : Control
     public ComponentPropType Type { get; set; }
 
     /// <summary>
+    /// Whether code took the prop's content out of the component's props.
+    /// </summary>
+    internal bool IsLeftOut { get; set; }
+
+    /// <summary>
+    /// Whether the prop's content is on the page. Any other prop is the component's whether it is visible or not.
+    /// </summary>
+    public override bool Visible
+    {
+        get => base.Visible && IsLeftOut == false;
+        set => base.Visible = value;
+    }
+
+    /// <summary>
     /// The value this declares.
     /// </summary>
+    /// <param name="path">Where it is in the component's props.</param>
     /// <exception cref="InvalidOperationException">It declares a value that is not its type, or contradicts
     /// itself.</exception>
-    internal ComponentValue ToValue()
+    internal ComponentValue ToValue(string path = "")
     {
         var nested = Controls.Cast<Control>().Where(i => i is ComponentProp or ComponentCallback).ToList();
+        if (ComponentContent.IsIn(this))
+        {
+            if (nested.Count > 0)
+                throw Invalid("has both nested props and content");
+            if (Value is not null)
+                throw Invalid("declares both a Value and content");
+            if (Type != ComponentPropType.Auto)
+                throw Invalid($"has content, which is not a {Type}");
+
+            return new ComponentContent(path, this);
+        }
+
         if (nested.Count > 0)
         {
             if (Value is not null)
@@ -70,13 +98,13 @@ public class ComponentProp : Control
 
             var named = nested.Count(i => string.IsNullOrEmpty(NameOf(i)) == false);
             if (named == nested.Count)
-                return Build(new ComponentObject(), this);
+                return Build(new ComponentObject(), this, path + ".");
             if (named > 0)
                 throw Invalid("has nested props with names and without: an object's members have names, an array's items none");
 
             var array = new ComponentArray();
             foreach (var child in nested)
-                array.Add(Declared(child)!);
+                array.Add(Declared(child, path + "." + array.Count)!);
 
             return array;
         }
@@ -123,7 +151,26 @@ public class ComponentProp : Control
     /// <param name="child">The prop or callback.</param>
     static string? NameOf(Control child)
     {
-        return child is ComponentProp prop ? prop.Name : ((ComponentCallback)child).Name;
+        return child is ComponentProp prop ? prop.Name : (child as ComponentCallback)?.Name;
+    }
+
+    /// <summary>
+    /// Writes nothing: what is in a prop is the component's, which places it.
+    /// </summary>
+    /// <param name="writer">The writer.</param>
+    protected override void Render(HtmlTextWriter writer)
+    {
+
+    }
+
+    /// <summary>
+    /// Writes the prop's content, where the component placed it: nothing where the prop is not visible.
+    /// </summary>
+    /// <param name="writer">The writer.</param>
+    internal void RenderContent(HtmlTextWriter writer)
+    {
+        if (Visible)
+            RenderChildren(writer);
     }
 
     /// <summary>
@@ -169,12 +216,13 @@ public class ComponentProp : Control
     /// </summary>
     /// <param name="target">The object.</param>
     /// <param name="parent">The control they are declared in.</param>
+    /// <param name="prefix">What their paths in the component's props begin with.</param>
     /// <exception cref="InvalidOperationException">A prop has no name.</exception>
-    internal static ComponentObject Build(ComponentObject target, Control parent)
+    internal static ComponentObject Build(ComponentObject target, Control parent, string prefix = "")
     {
         foreach (Control child in parent.Controls)
         {
-            if (Declared(child) is not ComponentValue value)
+            if (Declared(child, prefix + NameOf(child)) is not ComponentValue value)
                 continue;
 
             var name = NameOf(child);
@@ -192,11 +240,12 @@ public class ComponentProp : Control
     /// as the whitespace between them.
     /// </summary>
     /// <param name="child">The control.</param>
+    /// <param name="path">Where it is in the component's props.</param>
     /// <exception cref="InvalidOperationException">A callback has no command name.</exception>
-    static ComponentValue? Declared(Control child)
+    static ComponentValue? Declared(Control child, string path)
     {
         if (child is ComponentProp prop)
-            return prop.ToValue();
+            return prop.ToValue(path);
         if (child is ComponentCallback callback)
             return new ComponentCommand(callback.CommandName ?? throw new InvalidOperationException($"The callback '{callback.Name}' needs a CommandName."));
 

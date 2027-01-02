@@ -13,7 +13,8 @@ namespace Alethic.Node.AspNet.Components;
 /// <param name="props">Its props.</param>
 /// <param name="raise">Raises one of its commands, on the request: the command's name and what the component called the
 /// callback with. Completes with the command's result as JSON, or <see langword="null"/> for none.</param>
-internal sealed class ComponentOutlet(string id, string component, ComponentObject props, Func<string, IReadOnlyList<JsonElement>, Task<string?>> raise)
+/// <param name="content">The HTML that stands for a part of the page in its props; needed only where there is any.</param>
+internal sealed class ComponentOutlet(string id, string component, ComponentObject props, Func<string, IReadOnlyList<JsonElement>, Task<string?>> raise, Func<ComponentContent, string>? content = null)
 {
 
     /// <summary>
@@ -35,5 +36,10 @@ internal sealed class ComponentOutlet(string id, string component, ComponentObje
     /// Raises one of its commands, on the request.
     /// </summary>
     public Func<string, IReadOnlyList<JsonElement>, Task<string?>> Raise { get; } = raise;
+
+    /// <summary>
+    /// The HTML that stands for a part of the page in its props.
+    /// </summary>
+    public Func<ComponentContent, string>? Content { get; } = content;
 
 }

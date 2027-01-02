@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Web;
 using System.Web.UI;
@@ -48,10 +50,18 @@ namespace Alethic.Node.AspNet.Components;
 /// the render is an async page task, and a command may be answered asynchronously; on any other the request blocks
 /// while it renders, and a command answered asynchronously fails.
 ///
+/// A prop may also be content of the page: a <see cref="ComponentProp"/> with markup or controls in it. There is
+/// none directly in the control, which would have no name to be given by. The component says where it goes. It stays the
+/// page's: Web Forms renders it into the component's HTML, in an element of its own, and in the browser the module is
+/// given that element, to leave where it is. Its controls keep their ids, view state and events, and what they post back
+/// is posted as it would be without the component around them.
+///
 /// Nothing that fails is passed over. What the component throws while it renders on the server, or a promise of one of
 /// its callbacks it rejects without catching, is a <see cref="ComponentRenderException"/> thrown from this control's
 /// render; what stops the server render as a whole, or a module that is not built, fails the page. Either reaches the
-/// page's error handling as any control's or page's failure does.
+/// page's error handling as any control's or page's failure does. A component given content is the exception,
+/// since that may be the whole page: where it throws, or does not place its content exactly once, the content is sent
+/// without it, <see cref="ServerRenderFailed"/> is raised, and the browser renders the component.
 ///
 /// Where the modules are is the site's to say: on each control, or for every control at once in a skin of the site's
 /// theme.
@@ -94,6 +104,22 @@ public class Component : WebControl, IPostBackEventHandler
     /// What the component threw while it rendered on the server, which the control's render throws.
     /// </summary>
     ComponentRenderError? _serverError;
+
+    /// <summary>
+    /// The content the markup's props declare, by its key.
+    /// </summary>
+    readonly Dictionary<string, ComponentContent> _declaredContents = [];
+
+    /// <summary>
+    /// The content in <see cref="Props"/>, in order, once <see cref="OnPreRender"/> has settled it.
+    /// </summary>
+    List<ComponentContent> _contents = [];
+
+    /// <summary>
+    /// What makes the comments that stand for the content, in the component's server-rendered HTML, unguessable, so that
+    /// nothing the component was given can pass for one.
+    /// </summary>
+    readonly string _contentToken = Guid.NewGuid().ToString("N");
 
     /// <summary>
     /// Initializes a new instance, rendering a <c>div</c>.
@@ -168,6 +194,13 @@ public class Component : WebControl, IPostBackEventHandler
     public event EventHandler<ComponentCommandEventArgs>? Command;
 
     /// <summary>
+    /// Raised where a component given content of the page failed to render on the server: it threw, or did not place its
+    /// content exactly once. The page goes on with the content alone, and the browser renders the component. Throw the
+    /// exception from a handler to fail the page instead.
+    /// </summary>
+    public event EventHandler<ComponentRenderFailedEventArgs>? ServerRenderFailed;
+
+    /// <summary>
     /// Builds <see cref="Props"/> from the markup.
     /// </summary>
     /// <param name="e">The event's arguments.</param>
@@ -186,7 +219,7 @@ public class Component : WebControl, IPostBackEventHandler
     public override void DataBind()
     {
         base.DataBind();
-        Props = ComponentProp.Build(new ComponentObject(), this);
+        BuildProps();
     }
 
     /// <summary>
@@ -194,8 +227,20 @@ public class Component : WebControl, IPostBackEventHandler
     /// </summary>
     void DeclareProps()
     {
-        Props = ComponentProp.Build(new ComponentObject(), this);
+        BuildProps();
         _declaredProps = Props.ToJson();
+    }
+
+    /// <summary>
+    /// Builds <see cref="Props"/> from the markup.
+    /// </summary>
+    void BuildProps()
+    {
+        Props = ComponentProp.Build(new ComponentObject(), this);
+
+        _declaredContents.Clear();
+        foreach (var content in Contents(Props))
+            _declaredContents[content.Key] = content;
     }
 
     /// <summary>
@@ -208,7 +253,7 @@ public class Component : WebControl, IPostBackEventHandler
         base.LoadViewState(state?.First);
 
         if (state?.Second is string props)
-            Props = (ComponentObject)ComponentValue.Parse(props);
+            Props = (ComponentObject)ComponentValue.Parse(props, _declaredContents);
     }
 
     /// <summary>
@@ -252,6 +297,8 @@ public class Component : WebControl, IPostBackEventHandler
         if (string.IsNullOrEmpty(Name))
             throw new InvalidOperationException($"Component '{ID}' needs a Name, the name of an export of the client.");
 
+        SettleContents();
+
         // The script that places the components, once for the page, and the control's call to it: the module to import,
         // where there is one, the component's name, and the props as data, each callback its command's object.
         var module = string.IsNullOrEmpty(Module) ? null : Url(Module!)
@@ -262,7 +309,10 @@ public class Component : WebControl, IPostBackEventHandler
             ",\"module\":" + ToScript(module) +
             ",\"source\":" + ToScript(string.IsNullOrEmpty(Module) ? null : Module) +
             ",\"name\":" + ToScript(Name!.Split('.')) +
-            ",\"props\":" + Props.ToJson() + "}";
+            ",\"props\":" + Props.ToJson() +
+            (_contents.Count == 0 ? "" : ",\"content\":" + ToScript(_contents.Select(i => i.Key))) +
+            (Surrounding() is Component surrounding ? ",\"within\":" + ToScript(surrounding.ClientID) : "") +
+            (_contents.Count > 0 && TriggeredPanel() is UpdatePanel panel ? ",\"panel\":" + ToScript(panel.UniqueID) : "") + "}";
 
         // OnClientCommand is the page's own JavaScript, so it is passed as a function rather than as data.
         var onClientCommand = string.IsNullOrEmpty(OnClientCommand) ? "" : ", function (name, args) { return (" + OnClientCommand + ")(name, args); }";
@@ -279,8 +329,10 @@ public class Component : WebControl, IPostBackEventHandler
             _outletScript = null;
 
             // Its commands post back partially wherever it is, as an AJAX control's do: a full postback would replace the
-            // component that asked before its answer came back.
-            scriptManager.RegisterAsyncPostBackControl(this);
+            // component that asked before its answer came back. Not registered where it has content, since everything
+            // inside a registered control posts back partially too: the script asks for the partial postback itself.
+            if (_contents.Count == 0)
+                scriptManager.RegisterAsyncPostBackControl(this);
         }
         else
         {
@@ -289,6 +341,62 @@ public class Component : WebControl, IPostBackEventHandler
 
         if (ServerRender && ServerModuleFile() is string serverModule)
             Enlist(serverModule);
+    }
+
+    /// <summary>
+    /// Settles what content the component is given.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">There is content in the control that is in no prop.</exception>
+    void SettleContents()
+    {
+        if (ComponentContent.IsIn(this))
+            throw new InvalidOperationException($"Component '{ID}' has content that is in no prop. Put it in a ComponentProp, whose Name is the prop the component is given it as.");
+
+        _contents = Contents(Props).Distinct().ToList();
+
+        // Content that code took out of the props is not on the page, and so what is in it is not prepared for it.
+        foreach (var content in _declaredContents.Values)
+            content.Prop.IsLeftOut = _contents.Contains(content) == false;
+    }
+
+    /// <summary>
+    /// The content in props.
+    /// </summary>
+    /// <param name="value">The props, or a value in them.</param>
+    static IEnumerable<ComponentContent> Contents(ComponentValue value)
+    {
+        return value switch
+        {
+            ComponentContent content => [content],
+            ComponentObject obj => obj.SelectMany(i => Contents(i.Value)),
+            ComponentArray array => array.SelectMany(Contents),
+            _ => [],
+        };
+    }
+
+    /// <summary>
+    /// The nearest component whose content this control is in. Controls are prepared from the outside in, so it has
+    /// its content by now.
+    /// </summary>
+    Component? Surrounding()
+    {
+        for (var at = Parent; at is not null; at = at.Parent)
+            if (at is Component { _contents.Count: > 0 } component)
+                return component;
+
+        return null;
+    }
+
+    /// <summary>
+    /// The panel a command of the component updates: the nearest it is in, where that one's children trigger it.
+    /// </summary>
+    UpdatePanel? TriggeredPanel()
+    {
+        for (var at = Parent; at is not null; at = at.Parent)
+            if (at is UpdatePanel panel)
+                return panel.ChildrenAsTriggers ? panel : null;
+
+        return null;
     }
 
     /// <summary>
@@ -385,7 +493,7 @@ public class Component : WebControl, IPostBackEventHandler
                 throw new InvalidOperationException($"Component '{ID}': the command '{name}' answers asynchronously, which needs its page to be Async=\"true\".");
 
             return ResultJsonAsync(e.Result);
-        });
+        }, content => $"<!--node-content:{_contentToken}:{_contents.IndexOf(content)}-->");
     }
 
     /// <summary>
@@ -400,7 +508,47 @@ public class Component : WebControl, IPostBackEventHandler
             var result = rendered[control.ClientID];
             control._serverHtml = result.Html;
             control._serverError = result.Error;
+
+            if (control._contents.Count > 0)
+                control.CheckContent();
         }
+    }
+
+    /// <summary>
+    /// Where the component failed, or did not place its content exactly once, leaves the content to be sent without it,
+    /// and raises <see cref="ServerRenderFailed"/>.
+    /// </summary>
+    void CheckContent()
+    {
+        if (_serverHtml is not null)
+        {
+            var placed = Split(_serverHtml).Select(i => i.Content).ToList();
+            foreach (var content in _contents)
+            {
+                var count = placed.Count(i => i == content);
+                if (count != 1)
+                    _serverError ??= new ComponentRenderError() { Message = count == 0 ? $"It did not place its content '{content.Key}'." : $"It placed its content '{content.Key}' {count} times." };
+            }
+        }
+
+        if (_serverError is null)
+            return;
+
+        var exception = Failure(_serverError);
+        _serverHtml = null;
+        _serverError = null;
+
+        Trace.TraceError("Alethic.Node.AspNet.Components: {0}", exception);
+        ServerRenderFailed?.Invoke(this, new ComponentRenderFailedEventArgs(exception));
+    }
+
+    /// <summary>
+    /// The exception for what the component threw on the server.
+    /// </summary>
+    /// <param name="error">What it threw.</param>
+    ComponentRenderException Failure(ComponentRenderError error)
+    {
+        return new ComponentRenderException(Name!, ID, error.Message, error.Stack, error.ComponentStack, error.Exception);
     }
 
     /// <summary>
@@ -502,7 +650,7 @@ public class Component : WebControl, IPostBackEventHandler
         // What the component threw on the server, thrown here, from the control's own render, as any control's failure to
         // render is.
         if (_serverError is not null)
-            throw new ComponentRenderException(Name!, ID, _serverError.Message, _serverError.Stack, _serverError.ComponentStack, _serverError.Exception);
+            throw Failure(_serverError);
 
         base.Render(writer);
 
@@ -511,14 +659,64 @@ public class Component : WebControl, IPostBackEventHandler
     }
 
     /// <summary>
-    /// Writes the component's server-rendered HTML inside the element, where there is any; never the props declared in
-    /// markup, which are the component's and not the page's.
+    /// Writes the component's server-rendered HTML inside the element, where there is any, with the content where the
+    /// component placed it; where there is none, the content alone.
     /// </summary>
     /// <param name="writer">The writer to render to.</param>
     protected override void RenderContents(HtmlTextWriter writer)
     {
-        if (_serverHtml is not null)
+        if (_serverHtml is null)
+        {
+            foreach (var content in _contents)
+                RenderContent(writer, content);
+
+            return;
+        }
+
+        if (_contents.Count == 0)
+        {
             writer.Write(_serverHtml);
+            return;
+        }
+
+        foreach (var (html, content) in Split(_serverHtml))
+        {
+            writer.Write(html);
+            if (content is not null)
+                RenderContent(writer, content);
+        }
+    }
+
+    /// <summary>
+    /// The component's HTML in parts, each up to the content that follows it, the last followed by none.
+    /// </summary>
+    /// <param name="html">The HTML.</param>
+    IEnumerable<(string Html, ComponentContent? Content)> Split(string html)
+    {
+        var at = 0;
+        foreach (Match match in Regex.Matches(html, $"<!--node-content:{_contentToken}:([0-9]+)-->"))
+        {
+            yield return (html.Substring(at, match.Index - at), _contents[int.Parse(match.Groups[1].Value)]);
+            at = match.Index + match.Length;
+        }
+
+        yield return (html.Substring(at), null);
+    }
+
+    /// <summary>
+    /// Writes content, in an element of its own.
+    /// </summary>
+    /// <param name="writer">The writer to render to.</param>
+    /// <param name="content">The content.</param>
+    void RenderContent(HtmlTextWriter writer, ComponentContent content)
+    {
+        // Whether the component is around it, the browser learns from the element: the control's script is made before the
+        // component renders.
+        writer.Write("<div data-node-content=\"" + HttpUtility.HtmlAttributeEncode(ClientID + ":" + content.Key) + "\"" + (_serverHtml is null ? "" : " data-node-rendered=\"\"") + " style=\"display:contents\">");
+
+        // To the page's own writer, not through a string: an UpdatePanel writes itself differently to each.
+        content.Prop.RenderContent(writer);
+        writer.Write("</div>");
     }
 
     /// <summary>

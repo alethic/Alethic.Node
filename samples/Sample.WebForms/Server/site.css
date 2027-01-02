@@ -6,6 +6,8 @@ main { padding: 1.5rem; max-width: 60rem; }
 h1 { margin-top: 0; }
 .card { background: #fff; border: 1px solid #dde1e8; border-radius: 6px; padding: .75rem 1rem; margin: .75rem 0; }
 .card pre { margin: 0 0 .5rem; font-size: .85rem; }
+.frame { background: #e8ecf8; border: 1px solid #b9c4e6; border-radius: 6px; padding: .75rem 1rem; margin: .75rem 0; }
+.frame-content { background: #f6f7f9; border-radius: 4px; padding: .75rem 1rem; margin: .75rem 0; }
 .reply { color: #145c2c; }
 .note { color: #6b7385; font-size: .85rem; }
 .badge { background: #ffb020; color: #1d2330; padding: .2rem .6rem; border-radius: 999px; font-weight: 600; }
