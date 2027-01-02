@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -24,13 +25,25 @@ namespace Alethic.Node;
 ///
 /// Disposal returns the capacity, nothing more. Work already posted to the engine runs to
 /// completion regardless, which is what lets a caller start something long-lived and release its
-/// claim by another route.
+/// claim by another route. The exception is JavaScript that does not return: where the lease is
+/// returned with work unfinished and the engine no longer answers, the pool replaces the engine, and
+/// ends its script once no other lease is held against it.
 /// </remarks>
 public sealed class NodeEngineLease : IDisposable, IAsyncDisposable
 {
 
     readonly NodeEnginePool pool;
     readonly NodeEngine engine;
+
+    /// <summary>
+    /// The work started on the lease, which may be unfinished when it is returned. Under its own lock.
+    /// </summary>
+    readonly List<Task> started = [];
+
+    /// <summary>
+    /// Whether the lease has been returned, and with it whoever wanted its work gone.
+    /// </summary>
+    readonly Func<bool> abandoned;
 
     int released;
 
@@ -43,6 +56,7 @@ public sealed class NodeEngineLease : IDisposable, IAsyncDisposable
     {
         this.pool = pool;
         this.engine = engine;
+        abandoned = () => Volatile.Read(ref released) != 0;
     }
 
     /// <summary>
@@ -60,7 +74,7 @@ public sealed class NodeEngineLease : IDisposable, IAsyncDisposable
         if (work is null)
             throw new ArgumentNullException(nameof(work));
 
-        return engine.RunAsync(work);
+        return Track(engine.RunAsync(work, abandoned));
     }
 
     /// <summary>
@@ -82,7 +96,35 @@ public sealed class NodeEngineLease : IDisposable, IAsyncDisposable
         if (work is null)
             throw new ArgumentNullException(nameof(work));
 
-        return engine.RunAsync(module, work, cancellationToken);
+        return Track(engine.RunAsync(module, work, cancellationToken, abandoned));
+    }
+
+    /// <summary>
+    /// Remembers work that has yet to finish.
+    /// </summary>
+    /// <typeparam name="T">What the work produces.</typeparam>
+    /// <param name="task">The work.</param>
+    Task<T> Track<T>(Task<T> task)
+    {
+        if (task.IsCompleted == false)
+        {
+            lock (started)
+            {
+                started.RemoveAll(i => i.IsCompleted);
+                started.Add(task);
+            }
+        }
+
+        return task;
+    }
+
+    /// <summary>
+    /// Whether any work started on the lease has yet to finish.
+    /// </summary>
+    bool IsUnfinished()
+    {
+        lock (started)
+            return started.Exists(i => i.IsCompleted == false);
     }
 
     /// <summary>
@@ -167,7 +209,7 @@ public sealed class NodeEngineLease : IDisposable, IAsyncDisposable
         // Idempotent: disposal may arrive from more than one owner, and the pool must not gain
         // capacity it never lost.
         if (Interlocked.Exchange(ref released, 1) == 0)
-            pool.Release(engine);
+            pool.Release(engine, IsUnfinished());
     }
 
     /// <inheritdoc />

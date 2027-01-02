@@ -92,6 +92,12 @@ public sealed class NodeEnginePool : IAsyncDisposable
     int starting;
 
     /// <summary>
+    /// Engines replaced whose script could not be ended, which still have a thread each, and so count against the most
+    /// engines there may be. Under the lock.
+    /// </summary>
+    int lost;
+
+    /// <summary>
     /// When the pool last adapted, which began the window the leases completed are counted in, as a
     /// <see cref="Stopwatch"/> timestamp from <see cref="ReadWindowClock"/>. Under the lock.
     /// </summary>
@@ -182,7 +188,7 @@ public sealed class NodeEnginePool : IAsyncDisposable
             // A free engine is always preferable to a new one: creating an engine costs a thread and
             // re-evaluating every module it will need, which is far more than queueing behind a
             // running one for the moment it takes to yield.
-            if (engines.Count + starting < targetEngines)
+            if (CanStart())
             {
                 starting++;
             }
@@ -365,9 +371,12 @@ public sealed class NodeEnginePool : IAsyncDisposable
     /// Returns a lease's capacity to the pool, and hands it to whoever is waiting.
     /// </summary>
     /// <param name="engine">The engine the lease was held against.</param>
-    internal void Release(NodeEngine engine)
+    /// <param name="unfinished">Whether work started on the lease has yet to finish, which whoever returned it has given
+    /// up on.</param>
+    internal void Release(NodeEngine engine, bool unfinished)
     {
         var stop = false;
+        var check = false;
 
         lock (sync)
         {
@@ -382,14 +391,87 @@ public sealed class NodeEnginePool : IAsyncDisposable
                 if (engine.Retiring && retiring.Remove(engine))
                     stop = true;
             }
+
+            if (unfinished && disposed == false && engine.Retiring == false && engine.Suspect == false)
+                check = engine.Suspect = true;
         }
 
         metrics.LeaseReturned();
 
         if (stop)
             Stop(engine);
+        if (check)
+            _ = CheckAsync(engine);
 
         Dispatch();
+    }
+
+    /// <summary>
+    /// Whether the pool has yet to reach its size. Under the lock.
+    /// </summary>
+    bool CanStart()
+    {
+        return engines.Count + starting < targetEngines && engines.Count + starting + lost < options.EngineCount;
+    }
+
+    /// <summary>
+    /// Asks an engine whose work was given up on whether it still answers, and replaces it where it does not.
+    /// </summary>
+    /// <param name="engine">The engine.</param>
+    async Task CheckAsync(NodeEngine engine)
+    {
+        try
+        {
+            if (await engine.AnswersAsync(options.UnresponsiveTimeout))
+            {
+                lock (sync)
+                    engine.Suspect = false;
+
+                Dispatch();
+                return;
+            }
+
+            NodeEngine? stop;
+
+            lock (sync)
+            {
+                // Gone already, or the pool is.
+                if (disposed || engines.Contains(engine) == false)
+                    return;
+
+                logger.LogWarning("Replacing a Node engine that has not answered for {Timeout}: work on it was given up on, and its JavaScript does not return.", options.UnresponsiveTimeout);
+                stop = Retire(engine);
+            }
+
+            // Where others still wait for work of their own there, what was given up on is ended, and theirs goes on.
+            if (stop is not null)
+                Stop(stop);
+            else
+                _ = engine.EndAbandonedAsync();
+
+            await StartForWaitersAsync();
+        }
+        catch (Exception e)
+        {
+            logger.LogWarning(e, "Could not replace a Node engine that no longer answers.");
+        }
+    }
+
+    /// <summary>
+    /// Starts an engine where the pool has come to have room for one and there are acquisitions in line, which wait for
+    /// room on an engine and start none. Whoever comes later starts one as they need it.
+    /// </summary>
+    async Task StartForWaitersAsync()
+    {
+        lock (sync)
+        {
+            if (disposed || waiters.Count == 0 || CanStart() == false)
+                return;
+
+            starting++;
+        }
+
+        await StartAndAddAsync(stopping.Token);
     }
 
     /// <summary>
@@ -451,7 +533,7 @@ public sealed class NodeEnginePool : IAsyncDisposable
                 case EngineCountDecision.Grow:
                     logger.LogDebug("Trying another Node engine: {Throughput:0.0} leases a second with {Count}, and acquisitions waiting.", throughput, engines.Count);
                     targetEngines = Math.Min(options.EngineCount, targetEngines + 1);
-                    if (engines.Count + starting < targetEngines)
+                    if (CanStart())
                     {
                         starting++;
                         start = true;
@@ -563,7 +645,18 @@ public sealed class NodeEnginePool : IAsyncDisposable
         {
             try
             {
-                await engine.DisposeAsync();
+                if (await engine.StopAsync())
+                    return;
+
+                lock (sync)
+                    lost++;
+
+                await engine.CloseAsync();
+
+                lock (sync)
+                    lost--;
+
+                await StartForWaitersAsync();
             }
             catch (Exception e)
             {
@@ -616,7 +709,8 @@ public sealed class NodeEnginePool : IAsyncDisposable
     }
 
     /// <summary>
-    /// Claims room on the engine carrying the least for its limit; nothing, where none has room. Under the lock.
+    /// Claims room on the engine carrying the least for its limit, and never on one being asked whether it still answers;
+    /// nothing, where none has room. Under the lock.
     /// </summary>
     NodeEngine? TryClaim()
     {
@@ -625,7 +719,7 @@ public sealed class NodeEnginePool : IAsyncDisposable
 
         foreach (var engine in engines)
         {
-            if (engine.InFlight >= engine.Limit)
+            if (engine.Suspect || engine.InFlight >= engine.Limit)
                 continue;
 
             var current = engine.InFlight / (double)engine.Limit;
@@ -876,7 +970,7 @@ public sealed class NodeEnginePool : IAsyncDisposable
 
         // Standing a runtime up is synchronous and takes a couple of hundred milliseconds, so it
         // is kept off whichever thread happened to ask for it: see EngineStart.
-        var engine = new NodeEngine(platform, options.BaseDirectory ?? AppContext.BaseDirectory, engineLogger);
+        var engine = new NodeEngine(platform, options.BaseDirectory ?? AppContext.BaseDirectory, engineLogger, options.UnresponsiveTimeout);
         engine.Id = Interlocked.Increment(ref lastEngineId);
         engine.Limit = StartingLimit();
         engine.IdleSince = Stopwatch.GetTimestamp();

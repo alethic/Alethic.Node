@@ -25,6 +25,12 @@ namespace Alethic.Node;
 static class NodeRuntimeHost
 {
 
+    /// <summary>
+    /// Has Node go on where JavaScript its event loop started is ended, rather than take its async hooks for corrupted and
+    /// exit. Only for the whole platform: a runtime given it has made its checks by then.
+    /// </summary>
+    internal const string NoChecksArgument = "--no-force-async-hooks-checks";
+
     static readonly object sync = new();
 
     /// <summary>
@@ -62,7 +68,11 @@ static class NodeRuntimeHost
 
             LibNodeLocator.Verify(libNodePath);
 
-            var platform = new NodeEmbeddingPlatform(new NodeEmbeddingPlatformSettings() { LibNodePath = libNodePath });
+            var platform = new NodeEmbeddingPlatform(new NodeEmbeddingPlatformSettings()
+            {
+                LibNodePath = libNodePath,
+                Args = ["node", NoChecksArgument],
+            });
             loadedFrom = libNodePath;
             created = true;
 #if NETFRAMEWORK

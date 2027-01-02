@@ -55,6 +55,7 @@ container, construct the pool from its options, a logger factory and a service p
 | `EngineCount` | 32 | The most engines; `Fixed`, how many, so set it. Inside a container, the processor count reports the host's cores. |
 | `MaxConcurrencyPerEngine` | 4 | Calls an engine runs at once; adapting, the most. |
 | `AcquireTimeout` | 10 s | How long a call waits for capacity. |
+| `UnresponsiveTimeout` | 2 s | How long an engine may go without answering, once a call on it was given up on, before it is replaced. |
 | `ConfigureEngine` | | Runs once on each engine as it starts. |
 | `LibNodePath` | | The native runtime, where it is not under `runtimes/<rid>/native`. |
 
@@ -64,6 +65,13 @@ and `MinConcurrencyPerEngine`..`MaxConcurrencyPerEngine`, once a second:
   the limit is what holds work back;
 - an engine is added when calls queue, kept if throughput rose, and retired after `EngineIdleTimeout` (30 s) idle;
 - none is added above `MemoryLoadLimit` (0.9) of the machine's or container's memory.
+
+**JavaScript that does not return**, as in a loop that never ends, holds its engine's one thread, where no timer in it
+can run either. Once its caller gives up and returns the lease, the pool asks the engine whether it still answers, and
+where it does not, replaces it and ends the script. Long work that is still waited for is left alone. A script cannot be
+ended where .NET that JavaScript called is what runs it, or, for what the event loop started, where the code uses
+`async_hooks.createHook`: its thread then runs on, and the engine counts against `EngineCount` until it returns. Give
+calls a timeout of your own: without one, nobody gives up.
 
 **Overload**: set `OverloadInterval` to refuse calls fast once the queue has stood that long, instead of serving them
 late.
