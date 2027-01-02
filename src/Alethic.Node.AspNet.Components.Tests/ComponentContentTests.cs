@@ -20,7 +20,7 @@ public class ComponentContentTests
         const key = Symbol.for('alethic.node.content');
         const html = prop => prop?.[key] === true ? prop.html : `${typeof prop}`;
 
-        module.exports = {
+        const components = {
             Shell(props) {
                 const content = props.children;
                 switch (props.mode) {
@@ -32,8 +32,9 @@ public class ComponentContentTests
             },
             Leaf: props => `<i>leaf of ${Object.keys(props)}</i>`,
             Parts: props => `<header>${html(props.toolbar)}</header><nav>${html(props.slots?.left)}</nav><main>${html(props.children)}</main><ul>${props.data}</ul>`,
-            render: async (component, props) => component(props),
         };
+
+        module.exports = { render: async (name, props) => components[name](props) };
         """;
 
     /// <summary>

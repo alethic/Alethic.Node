@@ -9,7 +9,7 @@ namespace Alethic.Node.AspNet.Components;
 /// One component a page renders on the server: where it goes, what it is, its props, and how its commands are raised.
 /// </summary>
 /// <param name="id">The id of the element it renders into.</param>
-/// <param name="component">The name the server bundle knows it by.</param>
+/// <param name="component">The name the server module knows it by.</param>
 /// <param name="props">Its props.</param>
 /// <param name="raise">Raises one of its commands, on the request: the command's name and what the component called the
 /// callback with. Completes with the command's result as JSON, or <see langword="null"/> for none.</param>
@@ -23,7 +23,7 @@ internal sealed class ComponentOutlet(string id, string component, ComponentObje
     public string Id { get; } = id;
 
     /// <summary>
-    /// The name the server bundle knows it by.
+    /// The name the server module knows it by.
     /// </summary>
     public string Component { get; } = component;
 

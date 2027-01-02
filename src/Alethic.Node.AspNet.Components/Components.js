@@ -8,7 +8,7 @@
 // - target: the control's UniqueID, which a command posts back to.
 // - module: the URL or specifier of the browser's module to import; absent, the page's global scope is the module.
 // - source: how the module is named in messages.
-// - name: the path to the component in the module, as its parts.
+// - name: the component's name, for the module to make of what it will.
 // - props: the component's props, as JSON, each callback an object whose one key is "$componentCommand".
 // - content: the keys of the content of the page in the props, where there is any; each is in the props as an object
 //   whose one key is "$componentContent".
@@ -16,7 +16,7 @@
 // - panel: for a control with content, the UniqueID of the UpdatePanel its commands update, where there is one.
 // - onClientCommand: what the control's OnClientCommand evaluates to, where it has one.
 //
-// The component is handed to the module's outlet, which returns either a function that removes it, or an object with
+// The module's outlet is given the name, the element and the props, and returns either a function that removes it, or an object with
 // remove() and, optionally, update(element, props). A component is known by its control's id, not by its element: when
 // the control is placed again, as a partial postback that renders it again does, with the same component from the same
 // module, its update is called with the new element and props, and the component lives on; otherwise, or where there is
@@ -38,7 +38,7 @@
         return;
     }
 
-    // The placed components, by control id: { element, contents, module, component, remove, update }.
+    // The placed components, by control id: { element, contents, module, name, remove, update }.
     var placed = new Map();
 
     function attempt(f) {
@@ -238,8 +238,8 @@
     window.AlethicNodeComponents = {
 
         /**
-         * Places a control's component: loads its module, finds the component by name, and hands it to the module's
-         * outlet with the control's element and the component's props; or, where the control's component is placed
+         * Places a control's component: loads its module, and has the module's outlet place the component by
+         * name in the control's element, with its props; or, where the control's component is placed
          * already and can be updated, updates it with them.
          */
         place: function (options, onClientCommand) {
@@ -256,14 +256,6 @@
             var done = ready.then(function (module) {
                 var source = options.source || "The page's global scope";
 
-                var component = options.name.reduce(function (at, key) {
-                    return at == null ? undefined : at[key];
-                }, module);
-
-                if (component == null) {
-                    throw new Error(source + " has no " + options.name.join(".") + ".");
-                }
-
                 if (typeof module.outlet !== "function") {
                     throw new Error(source + " has no outlet function.");
                 }
@@ -273,7 +265,7 @@
                 var props = given(options.props, options, onClientCommand, contents);
 
                 var existing = placed.get(options.id);
-                if (existing && existing.update && existing.module === module && existing.component === component) {
+                if (existing && existing.update && existing.module === module && existing.name === options.name) {
                     existing.element = element;
                     existing.contents = contents;
                     attempt(function () {
@@ -287,16 +279,16 @@
 
                 var placement;
                 try {
-                    placement = handle(module.outlet(component, element, props));
+                    placement = handle(module.outlet(options.name, element, props));
                 } catch (e) {
                     keep(element, contents);
-                    throw e;
+                    throw new Error("The component " + options.name + " of " + options.id + " could not be placed: " + (e instanceof Error ? e.message : e), { cause: e });
                 }
 
                 placement.element = element;
                 placement.contents = contents;
                 placement.module = module;
-                placement.component = component;
+                placement.name = options.name;
                 placed.set(options.id, placement);
             });
 

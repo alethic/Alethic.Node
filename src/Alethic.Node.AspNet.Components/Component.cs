@@ -17,8 +17,8 @@ namespace Alethic.Node.AspNet.Components;
 /// </summary>
 /// <remarks>
 /// Renders an element, and a script that imports a module, <see cref="Module"/>, or, where it has none, takes the
-/// page's global scope as the module; finds the component in it by <see cref="Name"/>; and places it in the element with
-/// the module's <c>outlet</c> function, which renders it however the module chooses. The page links the module's
+/// page's global scope as the module, and has the module's <c>outlet</c> function place the component <see cref="Name"/>
+/// names in the element. What the name stands for is the module's to say, and so is how it renders. The page links the module's
 /// stylesheet, where it has one, as it links any other.
 ///
 /// The component's props are <see cref="Props"/>: declared in markup with nested <see cref="ComponentProp"/>s, which
@@ -42,8 +42,8 @@ namespace Alethic.Node.AspNet.Components;
 /// module is imported with <c>import()</c> from a classic script, not by a module script.
 ///
 /// Where there is a server module, <see cref="ServerModule"/>, the page's components are also rendered to HTML on the
-/// server, on Node embedded in the worker process, once the page's <c>PreRender</c> is complete: each found in the
-/// module by <see cref="Name"/>, and rendered by the module's <c>render</c>, one after another, with the same
+/// server, on Node embedded in the worker process, once the page's <c>PreRender</c> is complete: each
+/// by the module's <c>render</c>, which is given its <see cref="Name"/>, one after another, with the same
 /// <c>page</c> object for all those on the page that share the module. Each control sends its component's HTML inside
 /// its element, for the module in the browser to replace or hydrate. A command the component raises while it renders on the
 /// server raises <see cref="Command"/> there and then, in the page's own request. On a page that is <c>Async="true"</c>
@@ -131,8 +131,8 @@ public class Component : WebControl, IPostBackEventHandler
     }
 
     /// <summary>
-    /// The component to place: an export of the module, or a dotted path through one, as <c>Catalog.ProductCard</c>,
-    /// read in <see cref="Module"/> in the browser and in <see cref="ServerModule"/> on the server.
+    /// The component to place, by whatever name the site's modules know it: <c>outlet</c> of <see cref="Module"/> in the
+    /// browser and <c>render</c> of <see cref="ServerModule"/> on the server are given it as it is written.
     /// </summary>
     public string? Name { get; set; }
 
@@ -153,11 +153,11 @@ public class Component : WebControl, IPostBackEventHandler
     public string? OnClientCommand { get; set; }
 
     /// <summary>
-    /// The browser's module: an ES module exporting <c>outlet</c>, and the component <see cref="Name"/> names. A path
+    /// The browser's module: an ES module exporting <c>outlet(name, element, props)</c>. A path
     /// from the application's root, <c>~/</c>, must be there, and is stamped with the file's write time so that a new
     /// build is not served from a browser's cache; any other URL or specifier is imported as it is. Where it is not
-    /// set, the module is the page's global scope: <c>outlet</c> and the component are what the page's own scripts put
-    /// there, before the control's script runs, at the end of the form.
+    /// set, the module is the page's global scope: <c>outlet</c> is what the page's own scripts put there,
+    /// before the control's script runs, at the end of the form.
     /// </summary>
     public string? Module { get; set; }
 
@@ -168,7 +168,7 @@ public class Component : WebControl, IPostBackEventHandler
     public string? ScriptAttributes { get; set; }
 
     /// <summary>
-    /// The server's module: a CommonJS file exporting <c>render</c>, and the component <see cref="Name"/> names,
+    /// The server's module: a CommonJS file exporting <c>render(name, props, state)</c>,
     /// somewhere nothing serves it, which Node embedded in the worker process <c>require</c>s. A path from the
     /// application's root, <c>~/</c>, or an absolute one, which must be there. The component renders only in the browser
     /// where this is not set.
@@ -295,7 +295,7 @@ public class Component : WebControl, IPostBackEventHandler
         base.OnPreRender(e);
 
         if (string.IsNullOrEmpty(Name))
-            throw new InvalidOperationException($"Component '{ID}' needs a Name, the name of an export of the client.");
+            throw new InvalidOperationException($"Component '{ID}' needs a Name, by which the client knows its component.");
 
         SettleContents();
 
@@ -308,7 +308,7 @@ public class Component : WebControl, IPostBackEventHandler
             ",\"target\":" + ToScript(UniqueID) +
             ",\"module\":" + ToScript(module) +
             ",\"source\":" + ToScript(string.IsNullOrEmpty(Module) ? null : Module) +
-            ",\"name\":" + ToScript(Name!.Split('.')) +
+            ",\"name\":" + ToScript(Name) +
             ",\"props\":" + Props.ToJson() +
             (_contents.Count == 0 ? "" : ",\"content\":" + ToScript(_contents.Select(i => i.Key))) +
             (Surrounding() is Component surrounding ? ",\"within\":" + ToScript(surrounding.ClientID) : "") +
