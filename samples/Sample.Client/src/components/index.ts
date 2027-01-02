@@ -8,6 +8,8 @@ import { ProductCard } from "./ProductCard";
 export { CartBadge } from "./CartBadge";
 export { Counter } from "./Counter";
 export { Failing } from "./Failing";
+export { Frame } from "./Frame";
+export { FrameNote } from "./FrameNote";
 export { Greeting } from "./Greeting";
 export { ProductCard } from "./ProductCard";
 export { PropsView } from "./PropsView";

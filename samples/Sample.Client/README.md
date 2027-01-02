@@ -14,4 +14,5 @@ yarn run build
 | `dist/systemweb/client.js`, `dist/systemweb-ssr/server.cjs` | Sample.WebForms' components: `outlet` and `render`, with the components. |
 
 `src/app` is the application, `src/components` the components, `src/systemweb` the Web Forms entries and
-`outlets.tsx`, which gives the page one React tree with each component rendered into its element.
+`outlets.tsx`, which gives the page one React tree with each component rendered into its element, and a component that
+surrounds content of the page a tree of its own, with the components in the content in it.
