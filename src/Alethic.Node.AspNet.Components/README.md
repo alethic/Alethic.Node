@@ -70,7 +70,7 @@ A component that fails on the server throws a `ComponentRenderException` from it
 
 ## Web Forms content in a prop
 
-A prop with markup or controls in it is content of the page, and what is directly in the control is the prop `children`:
+A prop with markup or controls in it is content of the page:
 
 ```aspx
 <node:Component ID="rcShell" runat="server" Name="Shell">
@@ -79,11 +79,14 @@ A prop with markup or controls in it is content of the page, and what is directl
         <asp:TextBox ID="Find" runat="server" />
         <asp:Button ID="Search" runat="server" Text="Search" OnClick="Search_Click" />
     </node:ComponentProp>
-    <asp:ContentPlaceHolder ID="Main" runat="server" />
+    <node:ComponentProp Name="children">
+        <asp:ContentPlaceHolder ID="Main" runat="server" />
+    </node:ComponentProp>
 </node:Component>
 ```
 
-The component says where each goes, and Web Forms renders it there. Controls keep their ids, view state, events and
+Content is always in a prop, and the page names it: `children` here is what React calls what is between a component's
+tags, and nothing to the package. The component says where each goes, and Web Forms renders it there. Controls keep their ids, view state, events and
 validators, post back as they would without the component around them, and are never touched in the browser. There may
 be an `UpdatePanel` among them, other components, or the form itself. A component shows each piece once, and keeps it on
 the page, hidden or not: its fields have to be there to post back.

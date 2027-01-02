@@ -50,8 +50,8 @@ namespace Alethic.Node.AspNet.Components;
 /// the render is an async page task, and a command may be answered asynchronously; on any other the request blocks
 /// while it renders, and a command answered asynchronously fails.
 ///
-/// A prop may also be content of the page: a <see cref="ComponentProp"/> with markup or controls in it. What is directly
-/// in the control, other than its props, is the prop <c>children</c>. The component says where it goes. It stays the
+/// A prop may also be content of the page: a <see cref="ComponentProp"/> with markup or controls in it. There is
+/// none directly in the control, which would have no name to be given by. The component says where it goes. It stays the
 /// page's: Web Forms renders it into the component's HTML, in an element of its own, and in the browser the module is
 /// given that element, to leave where it is. Its controls keep their ids, view state and events, and what they post back
 /// is posted as it would be without the component around them.
@@ -84,11 +84,6 @@ public class Component : WebControl, IPostBackEventHandler
     static readonly object ServerRendersKey = new();
 
     /// <summary>
-    /// The prop that content directly in the control is.
-    /// </summary>
-    const string ChildrenKey = "children";
-
-    /// <summary>
     /// The props as the markup declared them, against which <see cref="SaveViewState"/> tells whether code changed
     /// them.
     /// </summary>
@@ -116,13 +111,7 @@ public class Component : WebControl, IPostBackEventHandler
     readonly Dictionary<string, ComponentContent> _declaredContents = [];
 
     /// <summary>
-    /// What the component is given, once <see cref="OnPreRender"/> has settled it: <see cref="Props"/>, and what is
-    /// directly in the control.
-    /// </summary>
-    ComponentObject? _given;
-
-    /// <summary>
-    /// The content in what the component is given, in order.
+    /// The content in <see cref="Props"/>, in order, once <see cref="OnPreRender"/> has settled it.
     /// </summary>
     List<ComponentContent> _contents = [];
 
@@ -308,7 +297,7 @@ public class Component : WebControl, IPostBackEventHandler
         if (string.IsNullOrEmpty(Name))
             throw new InvalidOperationException($"Component '{ID}' needs a Name, the name of an export of the client.");
 
-        Give();
+        SettleContents();
 
         // The script that places the components, once for the page, and the control's call to it: the module to import,
         // where there is one, the component's name, and the props as data, each callback its command's object.
@@ -320,7 +309,7 @@ public class Component : WebControl, IPostBackEventHandler
             ",\"module\":" + ToScript(module) +
             ",\"source\":" + ToScript(string.IsNullOrEmpty(Module) ? null : Module) +
             ",\"name\":" + ToScript(Name!.Split('.')) +
-            ",\"props\":" + _given!.ToJson() +
+            ",\"props\":" + Props.ToJson() +
             (_contents.Count == 0 ? "" : ",\"content\":" + ToScript(_contents.Select(i => i.Key))) +
             (Surrounding() is Component surrounding ? ",\"within\":" + ToScript(surrounding.ClientID) : "") +
             (_contents.Count > 0 && TriggeredPanel() is UpdatePanel panel ? ",\"panel\":" + ToScript(panel.UniqueID) : "") + "}";
@@ -355,29 +344,19 @@ public class Component : WebControl, IPostBackEventHandler
     }
 
     /// <summary>
-    /// Settles what the component is given: the props, and what is directly in the control as one more.
+    /// Settles what content the component is given.
     /// </summary>
-    /// <exception cref="InvalidOperationException">There are children both in the control and in its props.</exception>
-    void Give()
+    /// <exception cref="InvalidOperationException">There is content in the control that is in no prop.</exception>
+    void SettleContents()
     {
-        _given = Props;
         if (ComponentContent.IsIn(this))
-        {
-            if (Props.ContainsKey(ChildrenKey))
-                throw new InvalidOperationException($"Component '{ID}' has content, which is its prop '{ChildrenKey}', and declares that prop as well.");
+            throw new InvalidOperationException($"Component '{ID}' has content that is in no prop. Put it in a ComponentProp, whose Name is the prop the component is given it as.");
 
-            _given = new ComponentObject();
-            foreach (var pair in Props)
-                _given[pair.Key] = pair.Value;
-
-            _given[ChildrenKey] = new ComponentContent(ChildrenKey, this);
-        }
-
-        _contents = Contents(_given).Distinct().ToList();
+        _contents = Contents(Props).Distinct().ToList();
 
         // Content that code took out of the props is not on the page, and so what is in it is not prepared for it.
         foreach (var content in _declaredContents.Values)
-            ((ComponentProp)content.Container).IsLeftOut = _contents.Contains(content) == false;
+            content.Prop.IsLeftOut = _contents.Contains(content) == false;
     }
 
     /// <summary>
@@ -507,7 +486,7 @@ public class Component : WebControl, IPostBackEventHandler
     /// asynchronously.</param>
     internal ComponentOutlet Outlet(bool isAsync)
     {
-        return new ComponentOutlet(ClientID, Name!, _given ?? Props, (name, args) =>
+        return new ComponentOutlet(ClientID, Name!, Props, (name, args) =>
         {
             var e = RaiseCommand(name, args, true);
             if (isAsync == false && e.Result is Task task && task.IsCompleted == false)
@@ -736,11 +715,7 @@ public class Component : WebControl, IPostBackEventHandler
         writer.Write("<div data-node-content=\"" + HttpUtility.HtmlAttributeEncode(ClientID + ":" + content.Key) + "\"" + (_serverHtml is null ? "" : " data-node-rendered=\"\"") + " style=\"display:contents\">");
 
         // To the page's own writer, not through a string: an UpdatePanel writes itself differently to each.
-        if (content.Container is ComponentProp prop)
-            prop.RenderContent(writer);
-        else
-            RenderChildren(writer);
-
+        content.Prop.RenderContent(writer);
         writer.Write("</div>");
     }
 

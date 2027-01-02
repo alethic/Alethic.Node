@@ -61,6 +61,7 @@ public class ComponentContentTests
             <node:Component ID="Shell" runat="server" Name="Shell" ServerModule="~/server.cjs" OnCommand="Shell_Command" OnServerRenderFailed="Shell_Failed">
                 <node:ComponentProp Name="title" Value="A &lt; B" />
                 <node:ComponentCallback Name="onGo" CommandName="Go" />
+                <node:ComponentProp Name="children">
                 <p>markup</p>
                 <asp:TextBox ID="Who" runat="server" />
                 <asp:RequiredFieldValidator ID="Required" runat="server" ControlToValidate="Who" ErrorMessage="needed" />
@@ -70,12 +71,13 @@ public class ComponentContentTests
                     <ContentTemplate>
                         <asp:Literal ID="Refreshed" runat="server" />
                         <asp:Button ID="Refresh" runat="server" CausesValidation="false" OnClick="Refresh_Click" />
-                        <node:Component ID="Inner" runat="server" Name="Shell" ServerModule="~/server.cjs"><b>inner</b></node:Component>
+                        <node:Component ID="Inner" runat="server" Name="Shell" ServerModule="~/server.cjs"><node:ComponentProp Name="children"><b>inner</b></node:ComponentProp></node:Component>
                     </ContentTemplate>
                 </asp:UpdatePanel>
                 <node:Component ID="Leaf" runat="server" Name="Leaf" ServerModule="~/server.cjs">
                     <node:ComponentProp Name="a" Value="b" />
                 </node:Component>
+                </node:ComponentProp>
             </node:Component>
         </form></body></html>
         """;
@@ -96,7 +98,7 @@ public class ComponentContentTests
             ["Async.aspx"] = Page.Replace("Language=\"C#\"", "Language=\"C#\" Async=\"true\""),
             ["Code.aspx"] = """
                 <%@ Page Language="C#" %>
-                <node:Component ID="Shell" runat="server" Name="Shell" ServerModule="~/server.cjs"><% for (var i = 0; i < 3; i++) { %><%= i %>,<% } %></node:Component>
+                <node:Component ID="Shell" runat="server" Name="Shell" ServerModule="~/server.cjs"><node:ComponentProp Name="children"><% for (var i = 0; i < 3; i++) { %><%= i %>,<% } %></node:ComponentProp></node:Component>
                 """,
             ["Parts.aspx"] = """
                 <%@ Page Language="C#" %>
@@ -121,15 +123,19 @@ public class ComponentContentTests
                             <!-- Nested as any prop is. -->
                             <node:ComponentProp ID="Hidden" Name="left"><% for (var i = 0; i < 3; i++) { %><%= i %>,<% } %></node:ComponentProp>
                         </node:ComponentProp>
-                        <b>main</b>
+                        <node:ComponentProp Name="children"><b>main</b></node:ComponentProp>
                     </node:Component>
                 </form></body></html>
+                """,
+            ["Unnamed.aspx"] = """
+                <%@ Page Language="C#" %>
+                <node:Component ID="Shell" runat="server" Name="Shell" ServerModule="~/server.cjs"><b>in no prop</b></node:Component>
                 """,
             ["Site.Master"] = """
                 <%@ Master Language="C#" %>
                 <html><head runat="server"></head><body>
                     <node:Component ID="Shell" runat="server" Name="Shell" ServerModule="~/server.cjs">
-                        <form id="form" runat="server"><asp:ContentPlaceHolder ID="Main" runat="server" /></form>
+                        <node:ComponentProp Name="children"><form id="form" runat="server"><asp:ContentPlaceHolder ID="Main" runat="server" /></form></node:ComponentProp>
                     </node:Component>
                 </body></html>
                 """,
@@ -190,7 +196,7 @@ public class ComponentContentTests
     {
         var html = Get("Page.aspx");
 
-        StringAssert.Contains(html, "\"title\":\"A \\u003C B\",\"onGo\":{\"$componentCommand\":\"Go\"},\"mode\":\"\",\"children\":{\"$componentContent\":\"children\"}},\"content\":[\"children\"]});");
+        StringAssert.Contains(html, "\"title\":\"A \\u003C B\",\"onGo\":{\"$componentCommand\":\"Go\"},\"children\":{\"$componentContent\":\"children\"},\"mode\":\"\"},\"content\":[\"children\"]});");
         StringAssert.Contains(html, "\"props\":{\"children\":{\"$componentContent\":\"children\"}},\"content\":[\"children\"],\"within\":\"Shell\",\"panel\":\"Panel\"});");
         StringAssert.Contains(html, "\"props\":{\"a\":\"b\"},\"within\":\"Shell\"});");
     }
@@ -268,6 +274,18 @@ public class ComponentContentTests
         StringAssert.Contains(html, """<main><div data-node-content="Shell:children" data-node-rendered="" style="display:contents"><b>main</b></div></main><ul>[object Object]</ul>""");
         StringAssert.Contains(html, "\"content\":[\"toolbar\",\"slots.left\",\"children\"]");
         StringAssert.Contains(html, "\"props\":{},\"within\":\"Shell\"");
+    }
+
+    /// <summary>
+    /// Content needs a prop, whose name the component is given it by.
+    /// </summary>
+    [TestMethod]
+    public void Content_in_no_prop_fails()
+    {
+        var response = site.Get("Unnamed.aspx");
+
+        Assert.AreEqual(500, response.Status);
+        StringAssert.Contains(response.Body, "has content that is in no prop. Put it in a ComponentProp");
     }
 
     /// <summary>

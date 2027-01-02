@@ -8,8 +8,8 @@ using System.Web.UI;
 namespace Alethic.Node.AspNet.Components;
 
 /// <summary>
-/// Content of the page in a <see cref="Component"/>'s props: markup and controls nested in a <see
-/// cref="ComponentProp"/>, or directly in the control, which Web Forms renders where the component places them.
+/// Content of the page in a <see cref="Component"/>'s props: markup and controls in a <see
+/// cref="ComponentProp"/>, which Web Forms renders where the component places them.
 /// </summary>
 /// <remarks>
 /// The component is never given the content's HTML. On the server the module is given an object with <c>html</c>, which
@@ -45,11 +45,11 @@ public sealed class ComponentContent : ComponentValue
     /// Initializes a new instance.
     /// </summary>
     /// <param name="key">Where the markup declares it: its prop's path.</param>
-    /// <param name="container">The control it is in.</param>
-    internal ComponentContent(string key, Control container)
+    /// <param name="prop">The prop it is in.</param>
+    internal ComponentContent(string key, ComponentProp prop)
     {
         Key = key;
-        Container = container;
+        Prop = prop;
     }
 
     /// <summary>
@@ -58,9 +58,9 @@ public sealed class ComponentContent : ComponentValue
     internal string Key { get; }
 
     /// <summary>
-    /// The control it is in.
+    /// The prop it is in.
     /// </summary>
-    internal Control Container { get; }
+    internal ComponentProp Prop { get; }
 
     /// <summary>
     /// Whether a control has content: anything in it but props, whitespace and comments.
