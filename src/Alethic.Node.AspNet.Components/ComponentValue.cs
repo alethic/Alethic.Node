@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using System.Text.Json;
@@ -7,7 +8,8 @@ namespace Alethic.Node.AspNet.Components;
 
 /// <summary>
 /// A value in a <see cref="Component"/>'s props: a <see cref="ComponentScalar"/>, a <see cref="ComponentObject"/>,
-/// a <see cref="ComponentArray"/>, or a <see cref="ComponentCommand"/>, which the component receives as a function.
+/// a <see cref="ComponentArray"/>, a <see cref="ComponentCommand"/>, which the component receives as a function, or a
+/// <see cref="ComponentContent"/>, which is a part of the page.
 /// </summary>
 /// <remarks>
 /// Props are what JSON can carry, plus callbacks. A callback's only state is the name of the command it raises. The
@@ -74,8 +76,18 @@ public abstract class ComponentValue
         if (json is null)
             throw new ArgumentNullException(nameof(json));
 
+        return Parse(json, null);
+    }
+
+    /// <summary>
+    /// Reads props written by <see cref="ToJson"/> for view state, whose content is found among what the markup declares.
+    /// </summary>
+    /// <param name="json">The JSON.</param>
+    /// <param name="contents">The content the markup declares, by its key; <see langword="null"/> for none.</param>
+    internal static ComponentValue Parse(string json, IReadOnlyDictionary<string, ComponentContent>? contents)
+    {
         using var document = JsonDocument.Parse(json);
-        return From(document.RootElement);
+        return From(document.RootElement, contents);
     }
 
     /// <summary>
@@ -95,23 +107,26 @@ public abstract class ComponentValue
     /// A JSON element, as props, with each command's view-state object read back as a callback.
     /// </summary>
     /// <param name="element">The element.</param>
-    internal static ComponentValue From(JsonElement element)
+    /// <param name="contents">The content an object may stand for, by its key; <see langword="null"/> for none.</param>
+    internal static ComponentValue From(JsonElement element, IReadOnlyDictionary<string, ComponentContent>? contents = null)
     {
         switch (element.ValueKind)
         {
             case JsonValueKind.Object:
                 if (ComponentCommand.Read(element) is ComponentCommand command)
                     return command;
+                if (contents is not null && ComponentContent.ReadKey(element) is string key && contents.TryGetValue(key, out var content))
+                    return content;
 
                 var obj = new ComponentObject();
                 foreach (var property in element.EnumerateObject())
-                    obj[property.Name] = From(property.Value);
+                    obj[property.Name] = From(property.Value, contents);
                 return obj;
 
             case JsonValueKind.Array:
                 var array = new ComponentArray();
                 foreach (var item in element.EnumerateArray())
-                    array.Add(From(item));
+                    array.Add(From(item, contents));
                 return array;
 
             default:

@@ -16,7 +16,8 @@ namespace Alethic.Node.AspNet.Components;
 /// <remarks>
 /// Each component is found in the module by its name, an export or a dotted path through one; a name the module has
 /// nothing at fails that component. The module's <c>render(component, props, state)</c> renders one component to HTML,
-/// or throws: it is all a module provides. The rest is the library's, in <see cref="PageScript"/>, which the engine is
+/// or throws: it is all a module provides. Content of the page in the props is an object whose <c>html</c> stands for it
+/// where the component places it, marked with <c>Symbol.for("alethic.node.content")</c>. The rest is the library's, in <see cref="PageScript"/>, which the engine is
 /// given once: it renders a page's components one after another, all with the same <c>page</c> object, which they
 /// share; it makes every callback in the props a function that raises its command on the request, counts the commands
 /// a component has called, waits for their answers, and fails a component that left one's rejection unhandled; and it
@@ -45,6 +46,7 @@ internal static class ComponentServerRender
     const string PageScript = """
         (() => {
             const owners = new WeakMap();
+            const content = Symbol.for('alethic.node.content');
 
             process.on('unhandledRejection', reason => {
                 const owner = reason !== null && typeof reason === 'object' ? owners.get(reason) : undefined;
@@ -89,6 +91,10 @@ internal static class ComponentServerRender
                 }
 
                 if (value !== null && typeof value === 'object') {
+                    if (value[content] === true) {
+                        return value;
+                    }
+
                     return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, track(v, page, id)]));
                 }
 
@@ -226,7 +232,7 @@ internal static class ComponentServerRender
                 var item = JSValue.CreateObject();
                 item["id"] = outlet.Id;
                 item["component"] = component;
-                item["props"] = ToJS(outlet.Props, name => Callback(request, outlet, name, failures));
+                item["props"] = ToJS(outlet.Props, name => Callback(request, outlet, name, failures), outlet.Content);
                 requests[count++] = item;
             }
 
@@ -277,24 +283,31 @@ internal static class ComponentServerRender
     /// </summary>
     /// <param name="value">The props, or a value in them.</param>
     /// <param name="callback">Makes the function a command is, from its name.</param>
-    internal static JSValue ToJS(ComponentValue value, Func<string, JSValue> callback)
+    /// <param name="content">The HTML that stands for content of the page; needed only where there is any.</param>
+    internal static JSValue ToJS(ComponentValue value, Func<string, JSValue> callback, Func<ComponentContent, string>? content = null)
     {
         switch (value)
         {
             case ComponentObject obj:
                 var o = JSValue.CreateObject();
                 foreach (var pair in obj)
-                    o[pair.Key] = ToJS(pair.Value, callback);
+                    o[pair.Key] = ToJS(pair.Value, callback, content);
                 return o;
 
             case ComponentArray array:
                 var a = JSValue.CreateArray(array.Count);
                 for (var i = 0; i < array.Count; i++)
-                    a[i] = ToJS(array[i]!, callback);
+                    a[i] = ToJS(array[i]!, callback, content);
                 return a;
 
             case ComponentCommand command:
                 return callback(command.CommandName);
+
+            case ComponentContent part:
+                var c = JSValue.CreateObject();
+                c[JSValue.Global["Symbol"].CallMethod("for", "alethic.node.content")] = true;
+                c["html"] = content!(part);
+                return c;
 
             default:
                 // A scalar: what JSON makes of it is what JavaScript does.
