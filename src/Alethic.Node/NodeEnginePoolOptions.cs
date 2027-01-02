@@ -178,6 +178,22 @@ public class NodeEnginePoolOptions
     public TimeSpan OverloadAcquireTimeout { get; set; } = TimeSpan.FromMilliseconds(100);
 
     /// <summary>
+    /// How long an engine may go without answering, once a caller has given up on work it runs, before the pool
+    /// replaces it. Defaults to two seconds; infinite, it never does.
+    /// </summary>
+    /// <remarks>
+    /// JavaScript that does not return, as in a loop that never ends, holds its engine's one thread: nothing else on the
+    /// engine runs again, and nothing in it can time the script out. An engine is asked only after a lease on it was
+    /// returned with its work unfinished, as one whose caller's own timeout ran out is, so work that is long but wanted
+    /// is left alone. The engine takes no more leases, and another is started as one is needed; those who hold a lease
+    /// on it still may wait for it. Once none does, its script is ended, and its thread and memory are let go of.
+    ///
+    /// Where the script cannot be ended, being .NET's and JavaScript's calls into each other, its thread runs on, and the
+    /// engine counts against <see cref="EngineCount"/> for as long as the process lasts.
+    /// </remarks>
+    public TimeSpan UnresponsiveTimeout { get; set; } = TimeSpan.FromSeconds(2);
+
+    /// <summary>
     /// Runs once against each engine as it starts, before anything else is given it.
     /// </summary>
     /// <remarks>

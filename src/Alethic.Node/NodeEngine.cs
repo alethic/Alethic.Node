@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 
 using Microsoft.Extensions.Logging;
 using Microsoft.JavaScript.NodeApi;
+using Microsoft.JavaScript.NodeApi.Interop;
 using Microsoft.JavaScript.NodeApi.Runtime;
 
 namespace Alethic.Node;
@@ -38,6 +39,7 @@ sealed class NodeEngine : IAsyncDisposable
         "    console.error('[Alethic.Node] unhandled promise rejection:', reason);\n" +
         "});\n" +
         TrackTimersScript +
+        HooksScript +
         HeapScript;
 
     /// <summary>
@@ -93,6 +95,24 @@ sealed class NodeEngine : IAsyncDisposable
         """;
 
     /// <summary>
+    /// Tells when an async hook is first made; see <see cref="hooked"/>.
+    /// </summary>
+    const string HooksScript = """
+        globalThis.__alethicHooks = function (hooked) {
+            delete globalThis.__alethicHooks;
+
+            const hooks = require('async_hooks');
+            const createHook = hooks.createHook;
+            hooks.createHook = function (...args) {
+                hooked();
+                return createHook.apply(this, args);
+            };
+
+            require('module').syncBuiltinESMExports();
+        };
+        """;
+
+    /// <summary>
     /// Reads the engine's heap, for the pool's statistics.
     /// </summary>
     /// <remarks>
@@ -135,8 +155,53 @@ sealed class NodeEngine : IAsyncDisposable
         })();
         """;
 
+    /// <summary>
+    /// How long an engine told to stop is left, between one interruption of its script and the next.
+    /// </summary>
+    static readonly TimeSpan InterruptInterval = TimeSpan.FromMilliseconds(250);
+
+    /// <summary>
+    /// How many times an engine's script is interrupted before the engine is given up: once for each piece of work
+    /// queued on it that is stuck as well.
+    /// </summary>
+    const int MaxInterrupts = 100;
+
     readonly NodeEmbeddingThreadRuntime runtime;
     readonly ILogger logger;
+    readonly TimeSpan unresponsiveTimeout;
+
+    /// <summary>
+    /// The engine's isolate, by which its script is interrupted; zero where it cannot be.
+    /// </summary>
+    readonly IntPtr isolate;
+
+    /// <summary>
+    /// Whether Node goes on where its own JavaScript, which runs what its event loop starts, is ended: where it does not
+    /// check that what it began was finished.
+    /// </summary>
+    readonly bool toleratesEnd;
+
+    /// <summary>
+    /// Whether the engine's JavaScript has made an async hook, with which Node checks after all.
+    /// </summary>
+    volatile bool hooked;
+
+    /// <summary>
+    /// Whether whoever wanted the posted work the engine's thread is in the midst of has given up on it. On the engine's
+    /// thread alone.
+    /// </summary>
+    Func<bool>? abandoned;
+
+    /// <summary>
+    /// Whether the engine's script is being ended: an interruption that comes late, once the engine answered, is to leave
+    /// alone whatever runs by then.
+    /// </summary>
+    volatile bool interrupting;
+
+    /// <summary>
+    /// Whether the engine's script is somewhere it cannot be ended.
+    /// </summary>
+    volatile bool unstoppable;
 
     /// <summary>
     /// The modules <c>require</c> refused as ES modules that await at their top level, by path, which are imported
@@ -152,13 +217,16 @@ sealed class NodeEngine : IAsyncDisposable
     /// <param name="platform"></param>
     /// <param name="baseDirectory">Root for Node's package resolution.</param>
     /// <param name="logger"></param>
-    public NodeEngine(NodeEmbeddingPlatform platform, string baseDirectory, ILogger logger)
+    /// <param name="unresponsiveTimeout">How long its thread may go without answering before its script is ended, when it
+    /// is stopped.</param>
+    public NodeEngine(NodeEmbeddingPlatform platform, string baseDirectory, ILogger logger, TimeSpan unresponsiveTimeout)
     {
         if (platform is null)
             throw new ArgumentNullException(nameof(platform));
         if (baseDirectory is null)
             throw new ArgumentNullException(nameof(baseDirectory));
         this.logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        this.unresponsiveTimeout = unresponsiveTimeout;
 
         runtime = platform.CreateThreadRuntime(baseDirectory, new NodeEmbeddingRuntimeSettings()
         {
@@ -169,6 +237,18 @@ sealed class NodeEngine : IAsyncDisposable
             // needs it.
             RuntimeFlags = NodejsRuntime.NodeEmbeddingRuntimeFlags.NoCreateInspector |
                 NodejsRuntime.NodeEmbeddingRuntimeFlags.NoStartDebugSignalHandler,
+        });
+
+        isolate = runtime.Run(ScriptInterrupt.GetIsolate);
+        toleratesEnd = runtime.Run(() =>
+        {
+            JSValue.Global["__alethicHooks"].Call(JSValue.Undefined, JSValue.CreateFunction("hooked", _ =>
+            {
+                hooked = true;
+                return default;
+            }));
+
+            return (bool)JSValue.RunScript("process.execArgv.includes('" + NodeRuntimeHost.NoChecksArgument + "')");
         });
     }
 
@@ -209,6 +289,12 @@ sealed class NodeEngine : IAsyncDisposable
     /// Kept under the pool's lock.
     /// </summary>
     internal bool Retiring;
+
+    /// <summary>
+    /// Whether a lease was returned with work unfinished, and the engine has yet to show that it still answers: it is
+    /// given no other until it does. Kept under the pool's lock.
+    /// </summary>
+    internal bool Suspect;
 
     /// <summary>
     /// Keeps the stamps: the work posted to the engine's thread and not yet started, and the longest any waited.
@@ -374,7 +460,8 @@ sealed class NodeEngine : IAsyncDisposable
     /// </summary>
     /// <typeparam name="T">What the work produces.</typeparam>
     /// <param name="work">The work.</param>
-    public Task<T> RunAsync<T>(Func<Task<T>> work)
+    /// <param name="abandoned">Whether whoever wants the work has given up on it, asked at any time.</param>
+    public Task<T> RunAsync<T>(Func<Task<T>> work, Func<bool>? abandoned = null)
     {
         if (work is null)
             throw new ArgumentNullException(nameof(work));
@@ -387,7 +474,21 @@ sealed class NodeEngine : IAsyncDisposable
             return runtime.RunAsync(() =>
             {
                 Started(posted);
-                return work();
+                Enter(abandoned);
+
+                try
+                {
+                    var task = work();
+                    return task.Status == TaskStatus.RanToCompletion ? task : ReadableAsync(task);
+                }
+                catch (Exception e) when (IsReadable(e) == false)
+                {
+                    throw Ended();
+                }
+                finally
+                {
+                    Leave();
+                }
             });
         }
         catch
@@ -415,7 +516,20 @@ sealed class NodeEngine : IAsyncDisposable
             return runtime.Run(() =>
             {
                 Started(posted);
-                return work();
+                Enter(null);
+
+                try
+                {
+                    return work();
+                }
+                catch (Exception e) when (IsReadable(e) == false)
+                {
+                    throw Ended();
+                }
+                finally
+                {
+                    Leave();
+                }
             });
         }
         catch
@@ -450,7 +564,8 @@ sealed class NodeEngine : IAsyncDisposable
     /// <param name="source"></param>
     /// <param name="work"></param>
     /// <param name="cancellationToken"></param>
-    public Task<T> RunAsync<T>(NodeModuleSource source, Func<JSValue, Task<T>> work, CancellationToken cancellationToken)
+    /// <param name="abandoned">Whether whoever wants the work has given up on it, asked at any time.</param>
+    public Task<T> RunAsync<T>(NodeModuleSource source, Func<JSValue, Task<T>> work, CancellationToken cancellationToken, Func<bool>? abandoned = null)
     {
         if (source is null)
             throw new ArgumentNullException(nameof(source));
@@ -464,10 +579,10 @@ sealed class NodeEngine : IAsyncDisposable
 
             var resolving = ResolveAsync(source, cancellationToken);
             if (resolving.Status != TaskStatus.RanToCompletion)
-                return ResolveAndRunAsync(resolving, work);
+                return ResolveAndRunAsync(resolving, work, abandoned);
 
             var path = resolving.Result;
-            return RunAsync(() => LoadAsync(path, work));
+            return RunAsync(() => LoadAsync(path, work), abandoned);
         }
         catch (Exception e)
         {
@@ -481,10 +596,11 @@ sealed class NodeEngine : IAsyncDisposable
     /// <typeparam name="T">What the work produces.</typeparam>
     /// <param name="resolving">The module's path.</param>
     /// <param name="work">The work.</param>
-    async Task<T> ResolveAndRunAsync<T>(Task<string> resolving, Func<JSValue, Task<T>> work)
+    /// <param name="abandoned">Whether whoever wants the work has given up on it, asked at any time.</param>
+    async Task<T> ResolveAndRunAsync<T>(Task<string> resolving, Func<JSValue, Task<T>> work, Func<bool>? abandoned)
     {
         var path = await resolving;
-        return await RunAsync(() => LoadAsync(path, work));
+        return await RunAsync(() => LoadAsync(path, work), abandoned);
     }
 
     /// <summary>
@@ -646,16 +762,274 @@ sealed class NodeEngine : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// What work fails with where its JavaScript was ended.
+    /// </summary>
+    static InvalidOperationException Ended()
+    {
+        return new InvalidOperationException("The JavaScript was ended, since it did not return.");
+    }
+
+    /// <summary>
+    /// Work's result, or what it failed with, where that can be read.
+    /// </summary>
+    /// <typeparam name="T">What the work produces.</typeparam>
+    /// <param name="task">The work.</param>
+    static async Task<T> ReadableAsync<T>(Task<T> task)
+    {
+        try
+        {
+            return await task;
+        }
+        catch (Exception e) when (IsReadable(e) == false)
+        {
+            throw Ended();
+        }
+    }
+
+    /// <summary>
+    /// Whether what work threw can be read. On the engine's thread.
+    /// </summary>
+    /// <remarks>
+    /// V8 ends JavaScript with no error, so that what node-api-dotnet throws for it holds none. Where posted work throws
+    /// that, node-api-dotnet passes its error on to JavaScript, and failing to ends the process.
+    /// </remarks>
+    /// <param name="e">What it threw.</param>
+    static bool IsReadable(Exception e)
+    {
+        try
+        {
+            return e is not JSException { Error: { } error } || error.Value.IsNullOrUndefined() == false;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Whether the engine's thread gets to something new within a time: not where it is in the midst of JavaScript that
+    /// does not return.
+    /// </summary>
+    /// <param name="timeout">How long to wait.</param>
+    public async Task<bool> AnswersAsync(TimeSpan timeout)
+    {
+        using var cancel = new CancellationTokenSource();
+        var answered = Ping();
+        var answers = await Task.WhenAny(answered, Task.Delay(timeout, cancel.Token)) == answered;
+        cancel.Cancel();
+        return answers;
+    }
+
+    /// <summary>
+    /// Completes once the engine's thread has got to everything posted to it before.
+    /// </summary>
+    /// <param name="answering">Called on the engine's thread as it does.</param>
+    Task Ping(Action? answering = null)
+    {
+        var answered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        try
+        {
+            runtime.Post(() =>
+            {
+                answering?.Invoke();
+                answered.TrySetResult(true);
+            }, allowSync: false);
+        }
+        catch (ObjectDisposedException)
+        {
+            answered.TrySetResult(true);
+        }
+
+        return answered.Task;
+    }
+
+    /// <summary>
+    /// Ends the JavaScript the engine's thread does not return from, and whatever queued behind it does not either,
+    /// until the thread answers.
+    /// </summary>
+    /// <returns>Whether it does.</returns>
+    async Task<bool> InterruptAsync()
+    {
+        if (isolate == IntPtr.Zero)
+            return false;
+
+        unstoppable = false;
+        interrupting = true;
+        try
+        {
+            var answered = Ping(() => interrupting = false);
+            for (var i = 0; i < MaxInterrupts && unstoppable == false; i++)
+            {
+                ScriptInterrupt.Request(isolate, OnInterrupt);
+                if (await Task.WhenAny(answered, Task.Delay(InterruptInterval)) == answered)
+                    return true;
+            }
+
+            return false;
+        }
+        finally
+        {
+            interrupting = false;
+        }
+    }
+
+    /// <summary>
+    /// Ends the JavaScript the engine's thread does not return from, where it is work nobody wants, while others wait for
+    /// theirs.
+    /// </summary>
+    public async Task EndAbandonedAsync()
+    {
+        await InterruptAsync();
+    }
+
+    /// <summary>
+    /// Notes that the engine's thread is in posted work. On the engine's thread.
+    /// </summary>
+    /// <param name="abandoned">Whether whoever wants the work has given up on it.</param>
+    void Enter(Func<bool>? abandoned)
+    {
+        this.abandoned = abandoned;
+    }
+
+    /// <summary>
+    /// Notes that the engine's thread has left posted work. On the engine's thread.
+    /// </summary>
+    void Leave()
+    {
+        abandoned = null;
+    }
+
+    /// <summary>
+    /// Ends the JavaScript running, where that can be done. On the engine's thread, in the midst of it.
+    /// </summary>
+    /// <remarks>
+    /// While others wait for work on the engine, that is only posted work nobody wants: what its event loop started may be
+    /// theirs.
+    ///
+    /// What is beneath the JavaScript decides the rest. What .NET posted, or went on with after an await, fails as it would
+    /// for any error. What Node's event loop started, such as a timer, goes no further, but Node takes that for a
+    /// corrupted process where it checks for it, and exits. .NET that JavaScript called is left with Node's scopes in
+    /// disorder, which ends the process too.
+    /// </remarks>
+    void OnInterrupt()
+    {
+        if (interrupting == false)
+            return;
+
+        var can = disposed
+            ? Beneath() switch
+            {
+                ScriptCaller.EventLoop => toleratesEnd && hooked == false,
+                ScriptCaller.Posted => true,
+                _ => false,
+            }
+            : abandoned?.Invoke() == true && Beneath() == ScriptCaller.Posted;
+
+        if (can)
+            ScriptInterrupt.Terminate(isolate);
+        else
+            unstoppable = true;
+    }
+
+    /// <summary>
+    /// What began the JavaScript running on this thread, from the .NET there is beneath it.
+    /// </summary>
+    static ScriptCaller Beneath()
+    {
+        var frames = new System.Diagnostics.StackTrace(false).GetFrames() ?? [];
+
+        // From the outermost in: the thread, which runs the event loop, and then the first thing that called.
+        var i = frames.Length - 1;
+        while (i >= 0 && frames[i]?.GetMethod() is var method && (method?.DeclaringType != typeof(NodeEmbeddingRuntime) || method.Name != nameof(NodeEmbeddingRuntime.RunEventLoop)))
+            i--;
+
+        if (i < 0)
+            return ScriptCaller.Unknown;
+
+        for (i--; i >= 0; i--)
+        {
+            var type = frames[i]?.GetMethod()?.DeclaringType;
+            if (type == typeof(ScriptInterrupt))
+                return ScriptCaller.EventLoop;
+            if (type == typeof(JSThreadSafeFunction))
+                return ScriptCaller.Posted;
+            if (type?.Assembly == typeof(JSValue).Assembly && type != typeof(NodejsRuntime))
+                return ScriptCaller.Unknown;
+        }
+
+        return ScriptCaller.Unknown;
+    }
+
+    /// <summary>
+    /// What began the JavaScript running.
+    /// </summary>
+    enum ScriptCaller
+    {
+
+        /// <summary>
+        /// Something else, such as .NET that JavaScript called.
+        /// </summary>
+        Unknown,
+
+        /// <summary>
+        /// Node's event loop.
+        /// </summary>
+        EventLoop,
+
+        /// <summary>
+        /// .NET, posted to the engine's thread.
+        /// </summary>
+        Posted,
+
+    }
+
     /// <inheritdoc />
-    public ValueTask DisposeAsync()
+    public async ValueTask DisposeAsync()
+    {
+        if (await StopAsync() == false)
+            _ = CloseAsync();
+    }
+
+    /// <summary>
+    /// Stops the engine, ending its script where its thread does not answer.
+    /// </summary>
+    /// <returns>Whether it stopped; where it did not, its thread is still running JavaScript that cannot be ended, and
+    /// <see cref="CloseAsync"/> closes it once that returns.</returns>
+    public async Task<bool> StopAsync()
     {
         if (disposed)
-            return default;
+            return true;
 
         disposed = true;
+
+        if (await AnswersAsync(unresponsiveTimeout) == false && await InterruptAsync() == false)
+        {
+            logger.LogError("A Node engine runs JavaScript that does not return and cannot be ended. Its thread runs on, until it does return or the process ends.");
+            return false;
+        }
+
+        Close();
+        return true;
+    }
+
+    /// <summary>
+    /// Closes an engine that did not stop, once its JavaScript returns, if it ever does.
+    /// </summary>
+    public async Task CloseAsync()
+    {
+        await Ping();
+        Close();
+    }
+
+    /// <summary>
+    /// Closes the runtime, whose thread answers.
+    /// </summary>
+    void Close()
+    {
         Release();
         runtime.Dispose();
-        return default;
     }
 
     /// <summary>

@@ -51,6 +51,11 @@ public class ComponentServerRenderTests
 
         const NotHtml = () => 42;
 
+        // Never returns.
+        function Loops() {
+            for (;;);
+        }
+
         module.exports = {
             Echo,
             Command,
@@ -58,6 +63,7 @@ public class ComponentServerRenderTests
             Ignores,
             Counts,
             NotHtml,
+            Loops,
             Nested: { Deeper: { Echo } },
             async render(component, props, state) {
                 return await component(props, state);
@@ -284,6 +290,26 @@ public class ComponentServerRenderTests
         });
 
         await Assert.ThrowsExactlyAsync<TimeoutException>(() => ComponentServerRender.RenderAsync(Request(), pool, Bundle, [outlet], TimeSpan.FromMilliseconds(200)));
+    }
+
+    /// <summary>
+    /// A component that never returns fails its own page, and not those after it.
+    /// </summary>
+    [TestMethod]
+    public async Task A_component_that_never_returns_fails_only_its_page()
+    {
+        await using var one = new NodeEnginePool(new NodeEnginePoolOptions()
+        {
+            Mode = NodeEnginePoolMode.Fixed,
+            EngineCount = 1,
+            UnresponsiveTimeout = TimeSpan.FromMilliseconds(300),
+            ConfigureEngine = (_, lease) => NodeRequest.InstallAsync(lease),
+        }, NullLoggerFactory.Instance, new NoServices());
+
+        await Assert.ThrowsExactlyAsync<TimeoutException>(() => ComponentServerRender.RenderAsync(Request(), one, Bundle, [Outlet("a", "Loops", [])], TimeSpan.FromSeconds(1)));
+
+        var rendered = await ComponentServerRender.RenderAsync(Request(), one, Bundle, [Outlet("a", "Echo", [])], TimeSpan.FromSeconds(30));
+        Assert.AreEqual("{}", rendered["a"].Html);
     }
 
     /// <summary>

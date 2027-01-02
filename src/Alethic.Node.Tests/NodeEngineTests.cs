@@ -29,7 +29,7 @@ public class NodeEngineTests
     static NodeEngine Start()
     {
         var platform = NodeRuntimeHost.GetOrCreate(LibNodeLocator.Locate(null));
-        return new NodeEngine(platform, AppContext.BaseDirectory, NullLogger.Instance);
+        return new NodeEngine(platform, AppContext.BaseDirectory, NullLogger.Instance, TimeSpan.FromSeconds(2));
     }
 
     /// <summary>
