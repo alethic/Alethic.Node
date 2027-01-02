@@ -9,11 +9,12 @@
 </head>
 <body>
     <form id="form" runat="server">
-        <%-- Around every page that uses this master: each page's own content is the component's. --%>
-        <node:Component ID="Layout" runat="server" Name="Frame">
+        <%-- Around every page that uses this master: each page's own content is its children, which the
+             site's own control makes of what is between its tags. --%>
+        <sample:ReactComponent ID="Layout" runat="server" Name="Frame">
             <node:ComponentProp Name="title" Value="The master page" />
             <asp:ContentPlaceHolder ID="Main" runat="server" />
-        </node:Component>
+        </sample:ReactComponent>
     </form>
 </body>
 </html>
