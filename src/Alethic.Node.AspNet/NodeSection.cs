@@ -5,8 +5,8 @@ using System.Web.Hosting;
 namespace Alethic.Node.AspNet;
 
 /// <summary>
-/// The <c>alethic.node.aspnet</c> section of <c>web.config</c>: the application's default pool of Node engines, made where
-/// <see cref="System.Web.HttpRuntime.WebObjectActivator"/> supplies none.
+/// The <c>alethic.node.aspnet</c> section of <c>web.config</c>: the application's default pool of Node engines, made where the
+/// site gives none (<see cref="AspNetNode"/>).
 /// </summary>
 /// <remarks>
 /// <code language="xml"><![CDATA[
